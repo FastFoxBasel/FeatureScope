@@ -6,6 +6,15 @@ Switch seamlessly between **Digits · MNIST** and **Fashion · Apparel (Fashion-
 
 ## What You Can Inspect
 
+- **Compact First-Visit Guided Presentation:** On your first visit (after the 3D WebGL dataset tunnel intro), FeatureScope opens a compact 8-step walkthrough so you can explore one stage at a time instead of the full workbench at once. You can also relaunch it anytime via **Guided tour** in the topbar or `?tour=1`:
+  1. Choose **Digits · MNIST** or **Fashion · Apparel** and meet the drawing canvas.
+  2. Draw freehand or load a preset / real Fashion-MNIST sample.
+  3. Stress-test framing and predictions with live distortion sliders.
+  4. Compare both models in the live **Model Duel**.
+  5. Step through the visual pipeline (`Input` → `Conv1/Block1` → `Conv2+pool/Block2` → `Conv3+pool/Block3` → `49-patch Occlusion`).
+  6. Follow the **Neural Network X-Ray** left-to-right across the most active neurons to see what drove the prediction (or expand to **Full screen**).
+  7. Locate your drawing on the **10,000-sample UMAP projection**.
+  8. Inspect the **Dual 10×10 Error Atlas** and highest-confidence mistakes before entering the full studio.
 - **Dual-Mode Interactive Canvas:** Draw single or multi-item sketches (such as `2026` or a 3-garment outfit), erase with right-click, apply real-time distortions (rotation, shift, stroke morphology, noise), or click **Sample real Fashion-MNIST** to load real 28×28 test garments across all 10 apparel classes.
 - **Live Side-by-Side Model Duel:**
   - **Digits · MNIST:** `BaselineCNN` vs. `HardenedCNN` (temperature-calibrated with Mahalanobis OOD rejection and MNIST center-of-mass framing + x-overlap merging).

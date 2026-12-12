@@ -2331,3 +2331,603 @@ body.nn-fullscreen-open {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+
+/* ==========================================================================
+   Introductory Guided Presentation (Compact Mode)
+   ========================================================================== */
+body.tour-active .page,
+body.tour-active .footer,
+body.tour-active .scroll-progress,
+body.tour-active .topbar__links,
+body.tour-active .mode-switch--topbar {
+  display: none !important;
+}
+
+.tour-topbar-skip[hidden] {
+  display: none;
+}
+
+body.tour-active .tour-topbar-skip {
+  display: inline-flex;
+  margin-left: auto;
+}
+
+.tour-shell {
+  position: relative;
+  z-index: 800;
+  min-height: calc(100vh - 56px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 16px 28px;
+}
+
+.tour-shell[hidden] {
+  display: none;
+}
+
+.tour-card {
+  width: min(660px, 100%);
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  transition: width var(--dur-mid) var(--ease);
+}
+
+.tour-card[data-step="2"],
+.tour-card[data-step="4"],
+.tour-card[data-step="5"],
+.tour-card[data-step="6"] {
+  width: min(840px, 100%);
+}
+
+.tour-card[data-step="7"] {
+  width: min(720px, 100%);
+}
+
+.tour-card[data-step="8"] {
+  width: min(940px, 100%);
+}
+
+.tour-card__head {
+  padding: 16px 20px 14px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tour-card__toprow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.tour-card__badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tour-step-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-keycap);
+  background-color: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.tour-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-keycap);
+  background-color: var(--bg-deep);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.tour-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tour-progress__step {
+  width: 20px;
+  height: 5px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background-color: var(--bg-raised);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    width var(--dur-fast) var(--ease);
+}
+
+.tour-progress__step:hover {
+  background-color: rgba(237, 237, 237, 0.28);
+}
+
+.tour-progress__step.is-done {
+  background-color: rgba(71, 168, 255, 0.36);
+}
+
+.tour-progress__step.is-active {
+  width: 28px;
+  background-color: var(--accent);
+}
+
+.tour-card__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+
+.tour-card__desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+.tour-card__body {
+  padding: 16px 20px;
+}
+
+.tour-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tour-two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+  gap: 16px;
+  align-items: start;
+}
+
+/* Override studio subblock spacing when reparented inside compact tour */
+.tour-card__body .studio-mode-bar {
+  margin-bottom: 0;
+}
+
+.tour-card__body .panel__head {
+  margin-bottom: 0;
+}
+
+.tour-card__body .controls {
+  margin-top: 0;
+}
+
+.tour-card__body .subblock {
+  margin-top: 0;
+  padding-top: 12px;
+}
+
+.tour-card__body .tour-stack > .subblock:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.tour-card__body #panel-duel {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.tour-card__body #panel-duel .panel__head {
+  margin-bottom: 10px;
+}
+
+.tour-card__body #panel-duel .decoded-banner {
+  margin-bottom: 10px;
+}
+
+.tour-card__body #panel-duel .duel-cards {
+  margin-bottom: 12px;
+}
+
+.tour-card__body #panel-duel .prob-list {
+  gap: 5px;
+}
+
+.tour-card__body #panel-duel .prob-row {
+  height: 20px;
+}
+
+.tour-inline-pills:empty {
+  display: none;
+}
+
+/* Step 3: Live distorted 28x28 tensor mirror */
+.tour-distort-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-card);
+  background-color: var(--bg-deep);
+  border: 1px solid var(--border);
+}
+
+.tour-distort-preview .subblock__label {
+  width: 100%;
+  margin-bottom: 0;
+}
+
+.tour-distort-preview__canvas {
+  width: 156px;
+  height: 156px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-strong);
+  background-color: #000000;
+  image-rendering: pixelated;
+  display: block;
+}
+
+/* Step 5: Progressive Decomposition & Occlusion */
+.tour-card__body .decomp-strip {
+  gap: 8px;
+}
+
+.tour-card__body .decomp-card {
+  cursor: pointer;
+  padding: 10px 6px;
+  transition:
+    opacity var(--dur-mid) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease);
+}
+
+.tour-card__body .decomp-card canvas {
+  width: 44px;
+  height: 44px;
+}
+
+.tour-card__body .decomp-card.is-upcoming {
+  opacity: 0.36;
+}
+
+.tour-card__body .decomp-card.is-revealed {
+  opacity: 0.88;
+}
+
+.tour-card__body .decomp-card.is-active-stage {
+  opacity: 1;
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+
+.tour-decomp-spotlight {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px;
+  border-radius: var(--radius-card);
+  background-color: var(--bg-deep);
+  border: 1px solid var(--border);
+}
+
+.tour-decomp-spotlight__canvas {
+  width: 104px;
+  height: 104px;
+  flex-shrink: 0;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-strong);
+  background-color: #0f0f10;
+  image-rendering: pixelated;
+  display: block;
+}
+
+.tour-decomp-spotlight__info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.tour-decomp-spotlight__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tour-decomp-spotlight__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.tour-decomp-spotlight__desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.tour-decomp-spotlight__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.tour-decomp-grid-slot[hidden] {
+  display: none;
+}
+
+.tour-decomp-grid-slot .subblock {
+  padding-top: 10px;
+}
+
+/* Step 6: Neural Network X-Ray + Left-to-Right Decision Trace */
+.tour-xray-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tour-xray-toolbar:empty {
+  display: none;
+}
+
+.tour-card__body .js-reveal {
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+.tour-card__body #nn-graph-wrap {
+  height: 340px;
+}
+
+.tour-card__body #nn-graph-wrap:fullscreen,
+.tour-card__body #nn-graph-wrap.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 9990;
+}
+
+.tour-xray-trace {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  background-color: var(--bg-deep);
+  border: 1px solid var(--border);
+}
+
+.tour-trace-pills {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.tour-trace-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-keycap);
+  border: 1px solid var(--border);
+  background-color: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  min-width: 0;
+  transition:
+    border-color var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.tour-trace-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tour-trace-pill strong {
+  font-weight: 500;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.tour-trace-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.tour-trace-pill.is-visited {
+  border-color: rgba(71, 168, 255, 0.28);
+  color: var(--text);
+}
+
+.tour-trace-pill.is-active {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+  color: var(--text);
+}
+
+.tour-trace-pill.is-active strong {
+  color: var(--accent);
+}
+
+.tour-trace-detail {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.tour-trace-thumb {
+  width: 58px;
+  height: 58px;
+  flex-shrink: 0;
+  border-radius: var(--radius-keycap);
+  border: 1px solid var(--border-strong);
+  background-color: #0f0f10;
+  image-rendering: pixelated;
+  display: block;
+}
+
+.tour-trace-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.tour-trace-copy__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tour-trace-id {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.tour-trace-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.tour-trace-point {
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--text-secondary);
+}
+
+.tour-trace-k {
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.tour-trace-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tour-trace-actions .btn--ghost {
+  margin-left: auto;
+}
+
+/* Step 8: Compact Dual 10x10 Error Atlas */
+.tour-card__body .atlas-toolbar {
+  margin-bottom: 10px;
+}
+
+.tour-card__body .dual-atlas-grid {
+  gap: 12px;
+}
+
+.tour-card__body .dual-atlas-grid .panel {
+  padding: 12px;
+}
+
+.tour-card__body .dual-atlas-grid .panel__head {
+  margin-bottom: 10px;
+}
+
+.tour-card__body .cm-table {
+  font-size: 11px;
+  border-spacing: 2px;
+}
+
+.tour-card__body .cm-cell {
+  padding: 3px 1px;
+}
+
+.tour-card__body .mistake-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  max-height: 210px;
+  gap: 8px;
+}
+
+.tour-card__body .mistake-card {
+  padding: 8px;
+}
+
+.tour-card__body .mistake-card img {
+  width: 48px;
+  height: 48px;
+  margin-bottom: 6px;
+}
+
+/* Footer */
+.tour-card__foot {
+  padding: 12px 20px 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.tour-foot-hint {
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+  flex: 1;
+}
+
+.tour-card__foot-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 780px) {
+  .tour-two-col,
+  .tour-card__body .dual-atlas-grid {
+    grid-template-columns: 1fr;
+  }
+  .tour-trace-pills {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .tour-decomp-spotlight {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .tour-card__body .mistake-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

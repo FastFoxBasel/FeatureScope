@@ -10,7 +10,7 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css?v=fs7" />
+    <link rel="stylesheet" href="./styles.css?v=fs9" />
   </head>
   <body class="intro-active">
     <!-- Paper-Tube Free-Fall Intro (idle horizontal spin -> click button to zoom & dim) -->
@@ -76,8 +76,11 @@
           <a href="#xray-panel" data-scroll-to="#xray-panel">Layer X-ray</a>
           <a href="#atlas" data-scroll-to="#atlas">Error atlas</a>
           <a href="./benchmark.html" id="nav-benchmark-link">Benchmark (Digits)</a>
+          <button class="topbar__btn" id="start-tour-btn" type="button">Guided tour</button>
           <button class="topbar__btn" id="replay-intro-btn" type="button">Replay intro</button>
         </nav>
+
+        <button class="btn btn--sm btn--ghost tour-topbar-skip" id="tour-topbar-skip" type="button" hidden>Skip to studio</button>
 
         <div class="status-readout mono" id="model-status">
           <span class="status-readout__dot" aria-hidden="true"></span>
@@ -85,6 +88,33 @@
         </div>
       </div>
     </header>
+
+    <section class="tour-shell" id="tour-shell" aria-label="FeatureScope guided presentation" hidden>
+      <div class="tour-card" id="tour-card" data-step="1">
+        <header class="tour-card__head">
+          <div class="tour-card__toprow">
+            <div class="tour-card__badges">
+              <span class="tour-step-pill mono" id="tour-step-pill">01 / 08</span>
+              <span class="tour-mode-pill mono" id="tour-mode-pill">Digits · MNIST</span>
+            </div>
+            <div class="tour-progress" id="tour-progress" role="tablist" aria-label="Presentation steps"></div>
+          </div>
+          <h2 class="tour-card__title" id="tour-title">Choose a dataset &amp; meet the canvas</h2>
+          <p class="tour-card__desc" id="tour-desc"></p>
+        </header>
+
+        <div class="tour-card__body" id="tour-body"></div>
+
+        <footer class="tour-card__foot">
+          <button class="btn btn--sm" id="tour-prev-btn" type="button">Back</button>
+          <span class="tour-foot-hint mono" id="tour-foot-hint"></span>
+          <div class="tour-card__foot-right">
+            <button class="btn btn--sm btn--ghost" id="tour-skip-btn" type="button">Skip to studio</button>
+            <button class="btn btn--sm btn--primary" id="tour-next-btn" type="button">Next</button>
+          </div>
+        </footer>
+      </div>
+    </section>
 
     <main class="page">
       <!-- HERO: Asymmetric workbench header with tabular telemetry -->
@@ -150,8 +180,8 @@
 
         <div class="studio-grid">
           <!-- LEFT: MULTI-ITEM CANVAS + PREPROCESSING + DISTORTIONS -->
-          <div class="panel js-reveal" data-lenis-prevent>
-            <div class="studio-mode-bar">
+          <div class="panel js-reveal" id="panel-canvas" data-lenis-prevent>
+            <div class="studio-mode-bar" id="studio-mode-bar">
               <div class="mode-switch mode-switch--studio" role="group" aria-label="Studio mode">
                 <button
                   class="mode-switch__btn is-active"
@@ -172,7 +202,7 @@
               </div>
             </div>
 
-            <div class="panel__head">
+            <div class="panel__head" id="canvas-panel-head">
               <h3 class="panel__title" id="canvas-panel-title">Multi-digit canvas</h3>
               <button class="btn btn--sm" id="clear-btn" type="button">
                 <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -184,13 +214,13 @@
               </button>
             </div>
 
-            <div class="canvas-frame">
+            <div class="canvas-frame" id="canvas-frame">
               <canvas id="draw-canvas" width="440" height="275"></canvas>
               <canvas id="box-overlay-canvas" width="440" height="275"></canvas>
               <div class="canvas-hint" id="canvas-hint">Draw a digit or number · right-click to erase</div>
             </div>
 
-            <div class="controls">
+            <div class="controls" id="canvas-brush-controls">
               <label class="slider-wrap" for="brush-size">
                 <span>Brush</span>
                 <input id="brush-size" type="range" min="8" max="28" value="16" />
@@ -198,7 +228,7 @@
               </label>
             </div>
 
-            <div class="subblock">
+            <div class="subblock" id="block-presets">
               <div class="subblock__label">
                 <span id="presets-label">Challenge presets</span>
                 <span class="mono" id="sample-meta"></span>
@@ -231,7 +261,7 @@
               </div>
             </div>
 
-            <div class="subblock">
+            <div class="subblock" id="block-seg-strip">
               <div class="subblock__label">
                 <span>Segmented 28×28 strip</span>
                 <span class="mono" id="seg-count">0 digits</span>
@@ -241,7 +271,7 @@
               </div>
             </div>
 
-            <div class="subblock">
+            <div class="subblock" id="block-distort">
               <div class="subblock__label">
                 <span>Distortion stress-test</span>
                 <button class="btn btn--sm btn--ghost" id="reset-distort-btn" type="button">Reset</button>
@@ -277,7 +307,7 @@
           </div>
 
           <!-- RIGHT: LIVE MODEL DUEL -->
-          <div class="panel js-reveal">
+          <div class="panel js-reveal" id="panel-duel">
             <div class="panel__head">
               <h3 class="panel__title">Model duel</h3>
               <span class="mono panel__meta" id="latency-readout">— ms</span>
@@ -371,28 +401,28 @@
             <div class="xray-main-grid">
               <!-- LEFT: 5-Stage Decomposition Strip + Animated 6-Layer Network Graph -->
               <div class="xray-stage">
-                <div class="decomp-strip">
-                  <div class="decomp-card">
+                <div class="decomp-strip" id="decomp-strip">
+                  <div class="decomp-card" data-decomp-stage="0">
                     <canvas id="decomp-input" width="28" height="28"></canvas>
                     <div class="decomp-card__title">Input (784)</div>
                     <div class="decomp-card__sub mono">28×28</div>
                   </div>
-                  <div class="decomp-card">
+                  <div class="decomp-card" data-decomp-stage="1">
                     <canvas id="decomp-conv1" width="28" height="28"></canvas>
                     <div class="decomp-card__title" id="decomp-c1-title">Conv1 edges</div>
                     <div class="decomp-card__sub mono" id="decomp-c1-sub">24 @ 28×28</div>
                   </div>
-                  <div class="decomp-card">
+                  <div class="decomp-card" data-decomp-stage="2">
                     <canvas id="decomp-conv2" width="28" height="28"></canvas>
                     <div class="decomp-card__title" id="decomp-c2-title">Conv2 + pool</div>
                     <div class="decomp-card__sub mono" id="decomp-c2-sub">24 @ 14×14</div>
                   </div>
-                  <div class="decomp-card">
+                  <div class="decomp-card" data-decomp-stage="3">
                     <canvas id="decomp-conv3" width="28" height="28"></canvas>
                     <div class="decomp-card__title" id="decomp-c3-title">Conv3 + pool</div>
                     <div class="decomp-card__sub mono" id="decomp-c3-sub">48 @ 7×7</div>
                   </div>
-                  <div class="decomp-card">
+                  <div class="decomp-card" data-decomp-stage="4">
                     <canvas id="occlusion-canvas" width="28" height="28"></canvas>
                     <div class="decomp-card__title">Occlusion</div>
                     <div class="decomp-card__sub mono" id="occlusion-ms">49× map</div>
@@ -508,7 +538,7 @@
 
               <!-- RIGHT: Color-Keyed Feature Maps + Multi-Item Live UMAP Map -->
               <div class="xray-side">
-                <div class="subblock subblock--first">
+                <div class="subblock subblock--first" id="conv1-grid-block">
                   <div class="subblock__label">
                     <span id="conv1-grid-title">Conv1 top-8 edge maps</span>
                     <span class="mono" id="conv1-grid-meta">24 ch · 28×28</span>
@@ -516,7 +546,7 @@
                   <div class="xray-grid" id="conv1-grid"></div>
                 </div>
 
-                <div class="subblock">
+                <div class="subblock" id="conv2-grid-block">
                   <div class="subblock__label">
                     <span id="conv2-grid-title">Conv2 top-8 pooled maps</span>
                     <span class="mono" id="conv2-grid-meta">24 ch · 14×14</span>
@@ -524,7 +554,7 @@
                   <div class="xray-grid" id="conv2-grid"></div>
                 </div>
 
-                <div class="subblock">
+                <div class="subblock" id="conv3-grid-block">
                   <div class="subblock__label">
                     <span id="conv3-grid-title">Conv3 top-8 loop maps</span>
                     <span class="mono" id="conv3-grid-meta">48 ch · 14×14</span>
@@ -532,7 +562,7 @@
                   <div class="xray-grid" id="conv3-grid"></div>
                 </div>
 
-                <div class="subblock">
+                <div class="subblock" id="umap-block">
                   <div class="subblock__label">
                     <span id="umap-title">10,000-digit UMAP projection</span>
                     <span class="mono" id="umap-coords">—</span>
@@ -561,7 +591,7 @@
           </div>
         </div>
 
-        <div class="atlas-toolbar js-reveal">
+        <div class="atlas-toolbar js-reveal" id="atlas-toolbar">
           <div class="atlas-tabs" id="atlas-diff-pills" role="tablist">
             <button class="atlas-pill is-active" type="button" data-diff="all">All mistakes</button>
             <button class="atlas-pill" type="button" data-diff="both" id="pill-both">Both wrong (—)</button>
@@ -573,7 +603,7 @@
           </div>
         </div>
 
-        <div class="dual-atlas-grid">
+        <div class="dual-atlas-grid" id="dual-atlas-grid">
           <!-- LEFT: BASELINE ERROR ATLAS -->
           <div class="panel panel--baseline-atlas js-reveal">
             <div class="panel__head">
@@ -634,8 +664,9 @@
     <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.20/dist/lenis.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
     <script src="./preprocess.js?v=fs1"></script>
-    <script src="./xray-network.js?v=fs8"></script>
+    <script src="./xray-network.js?v=fs9"></script>
     <script src="./intro-tunnel.js?v=fs5"></script>
-    <script src="./app.js?v=fs10"></script>
+    <script src="./guided-tour.js?v=fs1"></script>
+    <script src="./app.js?v=fs12"></script>
   </body>
 </html>

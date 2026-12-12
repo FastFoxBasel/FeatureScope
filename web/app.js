@@ -537,6 +537,7 @@ const nnGraph =
         onSelect: (sel) => {
           currentNeuronSelection = sel;
           renderNeuronInspector(sel);
+          window.dispatchEvent(new CustomEvent("featurescope:neuronselect", { detail: { selection: sel } }));
         },
       })
     : null;
@@ -651,6 +652,7 @@ async function ensureModeLoaded(mode) {
           renderUmapPoints([], 0);
           renderConfusionMatrixAndMistakes(null, null);
         }
+        window.dispatchEvent(new CustomEvent("featurescope:atlasready", { detail: { mode } }));
       }
     } catch (err) {
       console.error(`Failed to load ${c.urls.atlas}:`, err);
@@ -667,11 +669,13 @@ async function ensureModeLoaded(mode) {
           if (activeMode === mode && currentNeuronSelection) {
             renderNeuronInspector(currentNeuronSelection);
           }
+          window.dispatchEvent(new CustomEvent("featurescope:atlasready", { detail: { mode } }));
         };
         spriteImg.src = c.urls.neuronSprites;
         if (activeMode === mode && currentNeuronSelection) {
           renderNeuronInspector(currentNeuronSelection);
         }
+        window.dispatchEvent(new CustomEvent("featurescope:atlasready", { detail: { mode } }));
       }
     } catch (err) {
       console.error(`Failed to load ${c.urls.neuronAtlas}:`, err);
@@ -1384,6 +1388,12 @@ function updateActiveItemViews(batch, runOccNow = false) {
       activeMode
     );
   }
+
+  window.dispatchEvent(
+    new CustomEvent("featurescope:inference", {
+      detail: { mode: activeMode, activeItemIdx },
+    })
+  );
 }
 
 function selectActiveItem(idx, withOcclusion = true) {
@@ -1478,6 +1488,7 @@ async function runBatchedOcclusion(img01, normTensor, targetClass, baseWinProb, 
     img.data[i * 4 + 3] = 255;
   }
   occCtx.putImageData(img, 0, 0);
+  window.dispatchEvent(new CustomEvent("featurescope:occlusion", { detail: { mode: modeAtStart } }));
 }
 
 async function scheduleInference(withOcclusion = false) {
@@ -2287,6 +2298,7 @@ function setFashionStage(nextStage) {
       renderNeuronInspector(currentNeuronSelection);
     }
   }
+  window.dispatchEvent(new CustomEvent("featurescope:stagechange", { detail: { stage: fashionStage } }));
 }
 
 async function switchMode(nextMode) {
@@ -2322,6 +2334,7 @@ async function switchMode(nextMode) {
     renderConfusionMatrixAndMistakes(null, null);
     updateStatusIndicator();
   }
+  window.dispatchEvent(new CustomEvent("featurescope:modechange", { detail: { mode: activeMode } }));
 }
 
 document.querySelectorAll(".mode-switch__btn").forEach((btn) => {
@@ -2736,29 +2749,36 @@ async function sampleRealFashionItem() {
   st.sampleCursor = (st.sampleCursor + 1) % gallery.length;
 
   const item = gallery[pickIdx];
-  const img = new Image();
-  img.onload = () => {
-    clearAll();
-    hasInk = true;
-    canvasHintEl.classList.add("is-hidden");
-    const size = 204;
-    const ox = Math.round((drawCanvas.width - size) / 2);
-    const oy = Math.round((drawCanvas.height - size) / 2);
-    drawCtx.save();
-    drawCtx.fillStyle = "#000000";
-    drawCtx.fillRect(0, 0, drawCanvas.width, drawCanvas.height);
-    drawCtx.imageSmoothingEnabled = true;
-    drawCtx.imageSmoothingQuality = "high";
-    drawCtx.drawImage(img, ox, oy, size, size);
-    drawCtx.restore();
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = async () => {
+      clearAll();
+      hasInk = true;
+      canvasHintEl.classList.add("is-hidden");
+      const size = 204;
+      const ox = Math.round((drawCanvas.width - size) / 2);
+      const oy = Math.round((drawCanvas.height - size) / 2);
+      drawCtx.save();
+      drawCtx.fillStyle = "#000000";
+      drawCtx.fillRect(0, 0, drawCanvas.width, drawCanvas.height);
+      drawCtx.imageSmoothingEnabled = true;
+      drawCtx.imageSmoothingQuality = "high";
+      drawCtx.drawImage(img, ox, oy, size, size);
+      drawCtx.restore();
 
-    if (sampleMetaEl) {
-      sampleMetaEl.textContent = `Real #${item.index} · ${item.name}`;
-    }
-    activeItemIdx = 0;
-    scheduleInference(true);
-  };
-  img.src = `data:image/png;base64,${item.png}`;
+      if (sampleMetaEl) {
+        sampleMetaEl.textContent = `Real #${item.index} · ${item.name}`;
+      }
+      activeItemIdx = 0;
+      await scheduleInference(true);
+      resolve();
+    };
+    img.onerror = () => {
+      drawPreset("fashion_tshirt");
+      resolve();
+    };
+    img.src = `data:image/png;base64,${item.png}`;
+  });
 }
 
 document.querySelectorAll("[data-preset]").forEach((btn) => {
@@ -2793,11 +2813,15 @@ if (xrayPlayBtn) {
 }
 
 // Neural network simulator full screen toggle (native Fullscreen API + CSS viewport fallback)
+let isNnFullscreenFn = () => false;
+let exitNnFullscreenFn = async () => {};
+
 if (nnGraphWrap && nnFullscreenBtn && nnGraph) {
   let cssFallbackFullscreen = false;
 
   const isNnFullscreen = () =>
     document.fullscreenElement === nnGraphWrap || cssFallbackFullscreen;
+  isNnFullscreenFn = isNnFullscreen;
 
   const syncNnFullscreenState = () => {
     const active = isNnFullscreen();
@@ -2820,7 +2844,10 @@ if (nnGraphWrap && nnFullscreenBtn && nnGraph) {
   };
 
   const enterNnFullscreen = async () => {
-    if (typeof nnGraphWrap.requestFullscreen === "function") {
+    if (
+      !document.body.classList.contains("tour-active") &&
+      typeof nnGraphWrap.requestFullscreen === "function"
+    ) {
       try {
         await nnGraphWrap.requestFullscreen();
         cssFallbackFullscreen = false;
@@ -2845,6 +2872,7 @@ if (nnGraphWrap && nnFullscreenBtn && nnGraph) {
     cssFallbackFullscreen = false;
     syncNnFullscreenState();
   };
+  exitNnFullscreenFn = exitNnFullscreen;
 
   nnFullscreenBtn.addEventListener("click", () => {
     if (isNnFullscreen()) {
@@ -3863,6 +3891,320 @@ if (nnInsCloseBtn && nnGraph) {
   });
 }
 
+function computeActiveNeuronTrace() {
+  const st = nnGraph ? nnGraph.state : null;
+  if (!st || !st.img01 || !st.probs) return null;
+
+  const c = cfg();
+  const modeSt = store();
+  const neuronAtlas = modeSt.neuronAtlas;
+  const layerNames = getLayerNames();
+  const isSpecView = Boolean(st.isSpecialistView);
+  const isFashion = activeMode === "fashion";
+
+  const winLocal = argmax(st.probs);
+  const winAtlasClass = isSpecView ? (FASHION_FOCUS_IDS[winLocal] ?? 0) : winLocal;
+  const winName = getClassName(winAtlasClass);
+  const winProb = st.probs[winLocal] || 0;
+
+  let runnerLocal = winLocal === 0 ? 1 : 0;
+  for (let i = 0; i < st.probs.length; i++) {
+    if (i !== winLocal && st.probs[i] > st.probs[runnerLocal]) {
+      runnerLocal = i;
+    }
+  }
+  const runnerAtlasClass = isSpecView ? (FASHION_FOCUS_IDS[runnerLocal] ?? 0) : runnerLocal;
+  const runnerName = getClassName(runnerAtlasClass);
+  const runnerProb = st.probs[runnerLocal] || 0;
+
+  const trace = [];
+
+  // Layer 0: Input (most active horizontal pixel strip)
+  const inputActs =
+    XRAY && typeof XRAY.sampleInputNodes === "function"
+      ? XRAY.sampleInputNodes(st.img01)
+      : new Float32Array(14);
+  const inIdx = argmax(inputActs);
+  const r0 = inIdx * 2;
+  const r1 = r0 + 1;
+  let litCount = 0;
+  let inkSum = 0;
+  let xWeighted = 0;
+  for (let r = r0; r <= r1; r++) {
+    for (let x = 0; x < 28; x++) {
+      const px = st.img01[r * 28 + x];
+      inkSum += px;
+      if (px > 0.15) litCount++;
+      xWeighted += px * ((x + 0.5) / 28);
+    }
+  }
+  const vBand = inIdx < 5 ? "upper" : inIdx < 9 ? "middle" : "lower";
+  const hPos =
+    inkSum > 1e-5
+      ? xWeighted / inkSum < 0.42
+        ? "left side"
+        : xWeighted / inkSum > 0.58
+          ? "right side"
+          : "center"
+      : "center";
+
+  trace.push({
+    layerIdx: 0,
+    realIdx: inIdx,
+    atlasClassIdx: inIdx,
+    layerName: layerNames[0],
+    idLabel: `Input · strip #${inIdx + 1}/14`,
+    title: `Peak ink band · rows ${r0}–${r1}`,
+    actPct: Math.round((inputActs[inIdx] || 0) * 100),
+    rawAct: inputActs[inIdx] || 0,
+    swatchColor: getNeuronSwatchColor(0, inIdx),
+    whatFired: `${litCount}/56 pixels lit on the ${hPos} of the ${vBand} band (rows ${r0}–${r1}), making it the strongest raw input slice.`,
+    whyItMatters: `These bright pixels directly excite ${layerNames[1]}'s 3×3 edge filters across the ${vBand} of your ${c.itemSingular}.`,
+    drawThumb: (canvas) => {
+      const ctx = canvas.getContext("2d");
+      drawInputStripCanvas(ctx, st.img01, inIdx);
+    },
+  });
+
+  // Layers 1..3: Conv / Block layers (highest energy channel per layer)
+  const convConfigs = [
+    {
+      layerIdx: 1,
+      energy: st.conv1Energy,
+      maps: st.conv1Maps,
+      mapSize: c.conv1Size,
+      roleFallback: "Primary edge detector",
+    },
+    {
+      layerIdx: 2,
+      energy: st.conv2Energy,
+      maps: st.conv2Maps,
+      mapSize: c.conv2Size,
+      roleFallback: "Pooled contour & texture combiner",
+    },
+    {
+      layerIdx: 3,
+      energy: st.conv3Energy,
+      maps: st.conv3Maps,
+      mapSize: c.conv3Size,
+      roleFallback: "High-level structural part detector",
+    },
+  ];
+
+  convConfigs.forEach((cfgL) => {
+    const lIdx = cfgL.layerIdx;
+    const energy = cfgL.energy || new Float32Array(c.layerSizes[lIdx]);
+    const chIdx = argmax(energy);
+    const act = energy[chIdx] || 0;
+    const entry =
+      neuronAtlas && neuronAtlas.layers && neuronAtlas.layers[String(lIdx)]
+        ? neuronAtlas.layers[String(lIdx)][chIdx]
+        : null;
+    const col = getNeuronPaletteTuple(lIdx, chIdx);
+    const mapPlane = cfgL.mapSize * cfgL.mapSize;
+    const mapSlice = cfgL.maps
+      ? cfgL.maps.subarray(chIdx * mapPlane, (chIdx + 1) * mapPlane)
+      : null;
+    const focus = mapSlice ? computeGridFocus(mapSlice, cfgL.mapSize, true) : { label: "full-frame" };
+    const zoneTxt =
+      focus.label === "full-frame" || focus.label === "none"
+        ? `across your ${c.itemSingular}`
+        : `in the ${focus.label} of your ${c.itemSingular}`;
+
+    let parentClause = "";
+    if (lIdx >= 2 && entry && entry.top_inputs && entry.top_inputs.length > 0) {
+      const activeParents = entry.top_inputs
+        .filter((lnk) => lnk.w > 0)
+        .map((lnk) => ({ idx: lnk.idx, act: getLiveNeuronActivation(lnk.layer, lnk.idx) || 0 }))
+        .filter((p) => p.act > 0.2)
+        .sort((a, b) => b.act - a.act)
+        .slice(0, 2);
+      if (activeParents.length > 0) {
+        parentClause = ` Driven by ${activeParents
+          .map((p) => `${layerNames[lIdx - 1]} #${p.idx} (${Math.round(p.act * 100)}%)`)
+          .join(" & ")}.`;
+      }
+    }
+
+    const prefNames =
+      entry && entry.preferred_digits
+        ? entry.preferred_digits.slice(0, 3).map((d) => getClassName(d)).join(", ")
+        : "";
+    const title = entry ? entry.title : cfgL.roleFallback;
+
+    let whyItMatters = "";
+    if (lIdx === 1) {
+      whyItMatters = `Extracts "${title.toLowerCase()}" ${zoneTxt}, passing this primary stroke cue forward into ${layerNames[2]}.`;
+    } else if (lIdx === 2) {
+      whyItMatters = prefNames
+        ? `Combines earlier edges into "${title.toLowerCase()}", reinforcing ${prefNames} candidates before ${layerNames[3]}.`
+        : `Combines earlier edges into "${title.toLowerCase()}" ${zoneTxt}, feeding ${layerNames[3]}.`;
+    } else {
+      whyItMatters = prefNames
+        ? `Recognizes "${title.toLowerCase()}" ${zoneTxt} — strongly associated with ${prefNames} — feeding the ${layerNames[4]} concept layer.`
+        : `Recognizes "${title.toLowerCase()}" ${zoneTxt}, passing high-level part evidence to ${layerNames[4]}.`;
+    }
+
+    trace.push({
+      layerIdx: lIdx,
+      realIdx: chIdx,
+      atlasClassIdx: chIdx,
+      layerName: layerNames[lIdx],
+      idLabel: `${layerNames[lIdx]} · ch #${chIdx}`,
+      title,
+      actPct: Math.round(act * 100),
+      rawAct: act,
+      swatchColor: getNeuronSwatchColor(lIdx, chIdx),
+      whatFired: `Top channel in ${layerNames[lIdx]} at ${Math.round(act * 100)}% — peaked ${zoneTxt}.${parentClause}`,
+      whyItMatters,
+      drawThumb: (canvas) => {
+        const ctx = canvas.getContext("2d");
+        if (mapSlice) {
+          drawLiveSpatialOverlayCanvas(ctx, st.img01, mapSlice, cfgL.mapSize, col);
+        } else if (lIdx === 1 && !isSpecView && entry && entry.kernel) {
+          drawLiveConv1ResponseCanvas(ctx, st.img01, entry.kernel, entry.bias, col, c.normalizeInput);
+        } else if (XRAY) {
+          XRAY.renderGrayDigit(canvas, st.img01);
+        }
+      },
+    });
+  });
+
+  // Layer 4: FC1 concept unit with strongest positive logit push toward the winning class
+  const fc1Count = c.layerSizes[4];
+  const fc1GridSize = c.fc1SpatialSize;
+  const fc1Plane = fc1GridSize * fc1GridSize;
+  let fc1Idx = st.embedding ? argmax(st.embedding) : 0;
+  let bestVote = -Infinity;
+  if (!isSpecView && st.rawEmbedding && neuronAtlas && neuronAtlas.fc2_weights && neuronAtlas.fc2_weights[winAtlasClass]) {
+    const wRow = neuronAtlas.fc2_weights[winAtlasClass];
+    for (let k = 0; k < fc1Count; k++) {
+      const vote = wRow[k] * st.rawEmbedding[k];
+      if (vote > bestVote) {
+        bestVote = vote;
+        fc1Idx = k;
+      }
+    }
+    if (bestVote <= 0 && st.embedding) {
+      fc1Idx = argmax(st.embedding);
+    }
+  }
+  const fc1Entry =
+    neuronAtlas && neuronAtlas.layers && neuronAtlas.layers["4"]
+      ? neuronAtlas.layers["4"][fc1Idx]
+      : null;
+  const fc1Act = st.embedding ? st.embedding[fc1Idx] || 0 : 0;
+  const fc1Raw = st.rawEmbedding ? st.rawEmbedding[fc1Idx] || 0 : 0;
+  const fc1Grid = st.fc1Spatial ? st.fc1Spatial.subarray(fc1Idx * fc1Plane, (fc1Idx + 1) * fc1Plane) : null;
+  const posGrid = new Float32Array(fc1Plane);
+  if (fc1Grid) {
+    for (let p = 0; p < fc1Plane; p++) {
+      if (fc1Grid[p] > 0) posGrid[p] = fc1Grid[p];
+    }
+  }
+  const fc1PosFocus = computeGridFocus(posGrid, fc1GridSize, true);
+  const fc1Zone =
+    fc1PosFocus.label === "none" || fc1PosFocus.label === "full-frame"
+      ? "overall features"
+      : `${fc1PosFocus.label} region`;
+
+  let fc1VoteText = `Votes strongly forward for ${winName} in the Output layer.`;
+  if (!isSpecView && neuronAtlas && neuronAtlas.fc2_weights && fc1Raw > 1e-4) {
+    const winVote = neuronAtlas.fc2_weights[winAtlasClass][fc1Idx] * fc1Raw;
+    let worstCls = -1;
+    let worstVote = -0.2;
+    for (let d = 0; d < 10; d++) {
+      if (d === winAtlasClass) continue;
+      const v = neuronAtlas.fc2_weights[d][fc1Idx] * fc1Raw;
+      if (v < worstVote) {
+        worstVote = v;
+        worstCls = d;
+      }
+    }
+    const agClause = worstCls >= 0 ? ` while pushing against ${getClassName(worstCls)} (${worstVote.toFixed(1)})` : "";
+    fc1VoteText = `Strongest decision driver for ${winName} — casts a +${winVote.toFixed(1)} logit vote toward ${winName}${agClause}.`;
+  }
+
+  trace.push({
+    layerIdx: 4,
+    realIdx: fc1Idx,
+    atlasClassIdx: fc1Idx,
+    layerName: layerNames[4],
+    idLabel: `${layerNames[4]} · dim #${fc1Idx}`,
+    title: fc1Entry ? fc1Entry.title : `Concept unit #${fc1Idx}`,
+    actPct: Math.round(fc1Act * 100),
+    rawAct: fc1Act,
+    swatchColor: getNeuronSwatchColor(4, fc1Idx),
+    whatFired: `Fired at ${Math.round(fc1Act * 100)}% (raw ${fc1Raw.toFixed(2)}), excited by the ${fc1Zone} of your ${c.itemSingular}.`,
+    whyItMatters: fc1VoteText,
+    drawThumb: (canvas) => {
+      const ctx = canvas.getContext("2d");
+      if (fc1Grid) {
+        drawLiveSignedEvidenceCanvas(ctx, st.img01, fc1Grid, fc1GridSize);
+      } else if (XRAY) {
+        XRAY.renderGrayDigit(canvas, st.img01);
+      }
+    },
+  });
+
+  // Layer 5: Winning Output class
+  const classGrid = new Float32Array(fc1Plane);
+  const liveDrivers = [];
+  if (!isSpecView && st.rawEmbedding && neuronAtlas && neuronAtlas.fc2_weights && neuronAtlas.fc2_weights[winAtlasClass]) {
+    const wRow = neuronAtlas.fc2_weights[winAtlasClass];
+    for (let k = 0; k < fc1Count; k++) {
+      const eVal = st.rawEmbedding[k];
+      if (eVal <= 1e-5) continue;
+      const w = wRow[k];
+      liveDrivers.push({ k, contrib: w * eVal });
+      if (st.fc1Spatial) {
+        const baseOff = k * fc1Plane;
+        for (let p = 0; p < fc1Plane; p++) {
+          classGrid[p] += w * st.fc1Spatial[baseOff + p];
+        }
+      }
+    }
+  }
+  const topDrivers = liveDrivers
+    .filter((x) => x.contrib > 0.1)
+    .sort((a, b) => b.contrib - a.contrib)
+    .slice(0, 3);
+  const driversText = topDrivers.length
+    ? topDrivers.map((x) => `${layerNames[4]} #${x.k} (+${x.contrib.toFixed(1)})`).join(", ")
+    : `combined ${layerNames[4]} concept votes`;
+
+  const cascadeNote =
+    isFashion && st.cascadeRouted
+      ? isSpecView
+        ? " The 3-class Weighted Specialist refined this decision among T-shirt/top, Coat, and Shirt."
+        : " Because the base model picked a focus garment, the Weighted Cascade Specialist also ran to confirm."
+      : "";
+
+  trace.push({
+    layerIdx: 5,
+    realIdx: winLocal,
+    atlasClassIdx: winAtlasClass,
+    layerName: layerNames[5],
+    idLabel: `${isSpecView ? "Specialist" : "Output"} · ${winName}`,
+    title: `Winning prediction: ${winName}`,
+    actPct: Math.round(winProb * 100),
+    rawAct: winProb,
+    swatchColor: "#47a8ff",
+    whatFired: `${winName} won at ${(winProb * 100).toFixed(1)}%, ahead of runner-up ${runnerName} (${(runnerProb * 100).toFixed(1)}%).`,
+    whyItMatters: `Driven by ${driversText}, your ${c.itemSingular}'s active features aligned strongest with ${winName}.${cascadeNote}`,
+    drawThumb: (canvas) => {
+      const ctx = canvas.getContext("2d");
+      if (!isSpecView && st.fc1Spatial && neuronAtlas && neuronAtlas.fc2_weights) {
+        drawLiveSignedEvidenceCanvas(ctx, st.img01, classGrid, fc1GridSize);
+      } else if (XRAY) {
+        XRAY.renderGrayDigit(canvas, st.img01);
+      }
+    },
+  });
+
+  return trace;
+}
+
 window.addEventListener("keydown", (e) => {
   if (
     e.key === "Escape" &&
@@ -3884,9 +4226,82 @@ clearAll();
 initSmoothScrollAndAnimations();
 ensureModeLoaded("digits");
 
+const studioApi = {
+  getState: () => ({
+    activeMode,
+    fashionStage,
+    hasInk,
+    activeItemIdx,
+    segmentedCount: segmentedItems.length,
+    lastBatchResult,
+    cfg: cfg(),
+    store: store(),
+    isFullscreen: isNnFullscreenFn(),
+    isInspectorOpen: Boolean(currentNeuronSelection && nnInspectorEl && !nnInspectorEl.hidden),
+  }),
+  switchMode,
+  ensureModeLoaded,
+  drawPreset,
+  sampleRealFashionItem,
+  scheduleInference,
+  selectActiveItem,
+  setFashionStage,
+  clearAll,
+  renderUmap: () => renderUmapPoints(lastUmapPoints, lastUmapActiveIdx),
+  renderAtlas: () => renderConfusionMatrixAndMistakes(activeCmFilter.actual, activeCmFilter.pred),
+  computeActiveNeuronTrace,
+  highlightNeuronSilent: (layerIdx, realIdx) => {
+    if (nnGraph) {
+      nnGraph.selectNeuron(layerIdx, realIdx, { notify: false });
+      currentNeuronSelection = null;
+      if (nnInspectorEl) nnInspectorEl.hidden = true;
+    }
+  },
+  inspectNeuron: (layerIdx, realIdx) => {
+    if (nnGraph) nnGraph.selectNeuron(layerIdx, realIdx, { notify: true });
+  },
+  clearNeuronSelection: () => {
+    if (nnGraph) nnGraph.selectNeuron(null, null, { notify: true });
+  },
+  exitNnFullscreen: () => exitNnFullscreenFn(),
+  setLenisEnabled: (enabled) => {
+    if (!lenisInstance) return;
+    if (enabled) lenisInstance.start();
+    else lenisInstance.stop();
+  },
+  revealFullStudio: () => {
+    playHeroReveal();
+    requestAnimationFrame(() => {
+      renderUmapPoints(lastUmapPoints, lastUmapActiveIdx);
+      if (nnGraph) nnGraph.draw();
+    });
+  },
+};
+
+if (window.FeatureScopeTour) {
+  window.FeatureScopeTour.init(studioApi);
+}
+
+document.getElementById("start-tour-btn")?.addEventListener("click", () => {
+  if (window.FeatureScopeTour) {
+    window.FeatureScopeTour.start({ markSeenOnExit: false });
+  }
+});
+
+const onInitialIntroReveal = () => {
+  if (window.FeatureScopeTour && window.FeatureScopeTour.shouldAutoStart()) {
+    window.FeatureScopeTour.start({ markSeenOnExit: true });
+  } else {
+    playHeroReveal();
+  }
+};
+
 if (window.DigitScopeIntro) {
-  window.DigitScopeIntro.runIntro({ onReveal: playHeroReveal });
+  window.DigitScopeIntro.runIntro({ onReveal: onInitialIntroReveal });
   document.getElementById("replay-intro-btn")?.addEventListener("click", () => {
+    if (window.FeatureScopeTour && window.FeatureScopeTour.isActive()) {
+      window.FeatureScopeTour.stop({ revealStudio: false, markSeen: false });
+    }
     if (lenisInstance) lenisInstance.stop();
     window.DigitScopeIntro.runIntro({
       onReveal: () => {
@@ -3897,5 +4312,5 @@ if (window.DigitScopeIntro) {
   });
 } else {
   document.body.classList.remove("intro-active");
-  playHeroReveal();
+  onInitialIntroReveal();
 }

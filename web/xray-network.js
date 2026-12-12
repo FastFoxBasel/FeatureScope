@@ -620,7 +620,26 @@
         const nodeColor = spec.fixedColor || NEUTRAL_HIDDEN_COLOR;
 
         if (shouldSample) {
-          const sampleIndices = pickSplitIndices(total, 8);
+          const sampleIndices = pickSplitIndices(total, 8).slice();
+          if (
+            this.selectedNode &&
+            this.selectedNode.layerIdx === l &&
+            !sampleIndices.includes(this.selectedNode.realIdx)
+          ) {
+            const halfStart = this.selectedNode.realIdx < Math.floor(total / 2) ? 0 : 8;
+            let bestSlot = halfStart;
+            let bestDist = Math.abs(sampleIndices[halfStart] - this.selectedNode.realIdx);
+            for (let s = halfStart + 1; s < halfStart + 8; s++) {
+              const d = Math.abs(sampleIndices[s] - this.selectedNode.realIdx);
+              if (d < bestDist) {
+                bestDist = d;
+                bestSlot = s;
+              }
+            }
+            sampleIndices[bestSlot] = this.selectedNode.realIdx;
+            const sortedHalf = sampleIndices.slice(halfStart, halfStart + 8).sort((a, b) => a - b);
+            for (let k = 0; k < 8; k++) sampleIndices[halfStart + k] = sortedHalf[k];
+          }
           const rSample = computeHiddenRadius(sampleIndices.length, spanY, false, dpr);
           for (let idx = 0; idx < sampleIndices.length; idx++) {
             const realIdx = sampleIndices[idx];
@@ -1052,6 +1071,7 @@
     renderGrayDigit,
     renderColoredDecomposition,
     normalizeVector,
+    sampleInputNodes,
     NetworkGraphView,
   };
 })(window);
