@@ -1,7 +1,7 @@
 # FeatureScope
 
 ## Check the web application out:
-https://wandering-limit-d5db.basel189.workers.dev/
+[![Live Demo](https://img.shields.io/badge/demo-online-brightgreen)](https://wandering-limit-d5db.basel189.workers.dev)
 
 **FeatureScope** is a browser-native, glass-box CNN inspection studio running PyTorch-trained convolutional neural networks locally in WebAssembly via ONNX Runtime Web — with zero backend servers required.
 
