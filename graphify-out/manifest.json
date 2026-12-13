@@ -1,195 +1,195 @@
 {
   "benchmarks/benchmark_300.json": {
-    "mtime": 1796764946.8605342,
-    "seen": 1797002680.6940737,
+    "mtime": 1797133456.1538393,
+    "seen": 1797133781.062574,
     "ast_hash": "c2a417e54d3196b02f8706d20191e243",
     "semantic_hash": "c2a417e54d3196b02f8706d20191e243"
   },
   "experiments/benchmark_eval.json": {
-    "mtime": 1796770984.0686593,
-    "seen": 1797002680.6940875,
+    "mtime": 1797133456.155838,
+    "seen": 1797133781.0625823,
     "ast_hash": "4469832a1182c6094fbcd518e5e9f18c",
     "semantic_hash": "4469832a1182c6094fbcd518e5e9f18c"
   },
   "pyproject.toml": {
-    "mtime": 1796692527.0133762,
-    "seen": 1797002680.694094,
-    "ast_hash": "f56a6009acd8b04cfbaa1690b5ad2cf6",
-    "semantic_hash": "f56a6009acd8b04cfbaa1690b5ad2cf6"
+    "mtime": 1797133456.4690437,
+    "seen": 1797133781.0625877,
+    "ast_hash": "9f8570009cf06c71107f59be8cfe64b6",
+    "semantic_hash": "9f8570009cf06c71107f59be8cfe64b6"
   },
   "src/digitscope/__init__.py": {
-    "mtime": 1796766171.9534483,
-    "seen": 1797002680.6940978,
-    "ast_hash": "ee2d4c24fecbfd403e9cd1c836a9ca98",
-    "semantic_hash": "ee2d4c24fecbfd403e9cd1c836a9ca98"
+    "mtime": 1797133456.4720404,
+    "seen": 1797133781.062592,
+    "ast_hash": "01679b0bd60ea814fc1292a78b1ee142",
+    "semantic_hash": "01679b0bd60ea814fc1292a78b1ee142"
   },
   "src/digitscope/calibrate_and_umap.py": {
-    "mtime": 1796794540.5433955,
-    "seen": 1797002680.6941013,
-    "ast_hash": "97132f0e3d03d6372e31fcbb19b4c635",
-    "semantic_hash": "97132f0e3d03d6372e31fcbb19b4c635"
+    "mtime": 1797133456.497569,
+    "seen": 1797133781.0625958,
+    "ast_hash": "77434b701755012032716dcbd087ac12",
+    "semantic_hash": "77434b701755012032716dcbd087ac12"
   },
   "src/digitscope/data.py": {
-    "mtime": 1796768437.752589,
-    "seen": 1797002680.694104,
-    "ast_hash": "0883e7dd8e1799c24d91fad1679a8116",
-    "semantic_hash": "0883e7dd8e1799c24d91fad1679a8116"
+    "mtime": 1797133456.50257,
+    "seen": 1797133781.0625992,
+    "ast_hash": "a350be18b600fdf44d6587e9d3530778",
+    "semantic_hash": "a350be18b600fdf44d6587e9d3530778"
   },
   "src/digitscope/evaluate.py": {
-    "mtime": 1796765076.407258,
-    "seen": 1797002680.6941068,
-    "ast_hash": "c5545524bdce1b367afaf98af082e676",
-    "semantic_hash": "c5545524bdce1b367afaf98af082e676"
+    "mtime": 1797133456.5045714,
+    "seen": 1797133781.0626023,
+    "ast_hash": "fb12d05974714d471679823838d014b8",
+    "semantic_hash": "fb12d05974714d471679823838d014b8"
   },
   "src/digitscope/export_onnx.py": {
-    "mtime": 1796855717.0415294,
-    "seen": 1797002680.6941094,
-    "ast_hash": "b3d4b2a8b11623c311afaff00debbfbd",
-    "semantic_hash": "b3d4b2a8b11623c311afaff00debbfbd"
+    "mtime": 1797133456.5065706,
+    "seen": 1797133781.0626056,
+    "ast_hash": "f24d847a3762c66c4a29f4d19bfe6a0e",
+    "semantic_hash": "f24d847a3762c66c4a29f4d19bfe6a0e"
   },
   "src/digitscope/fashion_models.py": {
-    "mtime": 1796959568.2652638,
-    "seen": 1797002680.6941118,
-    "ast_hash": "31cf2d4ebef636c50850ea948d55e0fd",
-    "semantic_hash": "31cf2d4ebef636c50850ea948d55e0fd"
+    "mtime": 1797133456.534568,
+    "seen": 1797133781.0626154,
+    "ast_hash": "641a93a82f07891ed771a59d3993ab0d",
+    "semantic_hash": "641a93a82f07891ed771a59d3993ab0d"
   },
   "src/digitscope/fashion_pipeline.py": {
-    "mtime": 1797001558.1748297,
-    "seen": 1797002680.6941142,
-    "ast_hash": "3342b236b266ff168afae0f58906b9ab",
-    "semantic_hash": "3342b236b266ff168afae0f58906b9ab"
+    "mtime": 1797133456.536569,
+    "seen": 1797133781.062619,
+    "ast_hash": "a4a73e68d1520ddb1a6a50bfea299108",
+    "semantic_hash": "a4a73e68d1520ddb1a6a50bfea299108"
   },
   "src/digitscope/models.py": {
-    "mtime": 1796855716.5375364,
-    "seen": 1797002680.6941166,
-    "ast_hash": "70416b4f8da7ef144cabd861e25541fd",
-    "semantic_hash": "70416b4f8da7ef144cabd861e25541fd"
+    "mtime": 1797133456.61811,
+    "seen": 1797133781.062622,
+    "ast_hash": "c81401e1796574dbe72b5ed7456317f0",
+    "semantic_hash": "c81401e1796574dbe72b5ed7456317f0"
   },
   "src/digitscope/neuron_atlas.py": {
-    "mtime": 1796854873.451506,
-    "seen": 1797002680.6941197,
-    "ast_hash": "77ad6612832e20629cac482042669130",
-    "semantic_hash": "77ad6612832e20629cac482042669130"
+    "mtime": 1797133456.6201115,
+    "seen": 1797133781.062625,
+    "ast_hash": "e6c7d1774ec9eca0497072b8f0276e98",
+    "semantic_hash": "e6c7d1774ec9eca0497072b8f0276e98"
   },
   "src/digitscope/preprocess.py": {
-    "mtime": 1796762944.6393676,
-    "seen": 1797002680.6941223,
-    "ast_hash": "2731e25a86817c5fa1f29c60d2b336ea",
-    "semantic_hash": "2731e25a86817c5fa1f29c60d2b336ea"
+    "mtime": 1797133456.6231115,
+    "seen": 1797133781.0626283,
+    "ast_hash": "1e402ed6b40dc2054f4c49b1962339c2",
+    "semantic_hash": "1e402ed6b40dc2054f4c49b1962339c2"
   },
   "src/digitscope/train.py": {
-    "mtime": 1796768438.4285321,
-    "seen": 1797002680.6941247,
-    "ast_hash": "ffb425ea02c344e6455a9633e04e48db",
-    "semantic_hash": "ffb425ea02c344e6455a9633e04e48db"
+    "mtime": 1797133456.6241138,
+    "seen": 1797133781.0626316,
+    "ast_hash": "2c154513a3cb2819f5b9ac7131e0bee2",
+    "semantic_hash": "2c154513a3cb2819f5b9ac7131e0bee2"
   },
   "tests/test_fashion_pipeline.py": {
-    "mtime": 1797001589.4297526,
-    "seen": 1797002680.6941273,
-    "ast_hash": "70d15da6a313078929164981c6b044f3",
-    "semantic_hash": "70d15da6a313078929164981c6b044f3"
+    "mtime": 1797133456.628114,
+    "seen": 1797133781.0626347,
+    "ast_hash": "b177cdb1b2f1dc3b7ad94573eb5d938c",
+    "semantic_hash": "b177cdb1b2f1dc3b7ad94573eb5d938c"
   },
   "tests/test_models_and_ood.py": {
-    "mtime": 1796768439.0889492,
-    "seen": 1797002680.69413,
-    "ast_hash": "c4682796e5408b4e1717092c12a5fa53",
-    "semantic_hash": "c4682796e5408b4e1717092c12a5fa53"
+    "mtime": 1797133456.6301136,
+    "seen": 1797133781.062638,
+    "ast_hash": "f7e02c8d974ed6a640bcb67955f6f6d9",
+    "semantic_hash": "f7e02c8d974ed6a640bcb67955f6f6d9"
   },
   "tests/test_neuron_atlas.py": {
-    "mtime": 1796855065.524759,
-    "seen": 1797002680.6941323,
-    "ast_hash": "0316d4e801b4d89efa10242084ae6d99",
-    "semantic_hash": "0316d4e801b4d89efa10242084ae6d99"
+    "mtime": 1797133456.633112,
+    "seen": 1797133781.0626414,
+    "ast_hash": "844deab991b599d72d482663fee2e0cf",
+    "semantic_hash": "844deab991b599d72d482663fee2e0cf"
   },
   "tests/test_onnx_parity.py": {
-    "mtime": 1796855883.157917,
-    "seen": 1797002680.6941347,
-    "ast_hash": "5ef55a324c57334af10d37d98a604cb8",
-    "semantic_hash": "5ef55a324c57334af10d37d98a604cb8"
+    "mtime": 1797133456.6371129,
+    "seen": 1797133781.0626445,
+    "ast_hash": "d577bb4e7432922eac90ac1162f97ec7",
+    "semantic_hash": "d577bb4e7432922eac90ac1162f97ec7"
   },
   "tests/test_preprocess.py": {
-    "mtime": 1796762945.1095855,
-    "seen": 1797002680.6941373,
-    "ast_hash": "fa7abf39f1e68f566a2e9da561e264cd",
-    "semantic_hash": "fa7abf39f1e68f566a2e9da561e264cd"
+    "mtime": 1797133456.6391108,
+    "seen": 1797133781.062648,
+    "ast_hash": "49d5526be6a6403afe23f57279b42dd4",
+    "semantic_hash": "49d5526be6a6403afe23f57279b42dd4"
   },
   "web/app.js": {
-    "mtime": 1797002314.3874135,
-    "seen": 1797002680.69414,
-    "ast_hash": "fbf943184777de22eea23eaac28c9600",
-    "semantic_hash": "fbf943184777de22eea23eaac28c9600"
+    "mtime": 1797133456.6461127,
+    "seen": 1797133781.062654,
+    "ast_hash": "9191e4160064ab517d41cc2774dba895",
+    "semantic_hash": "9191e4160064ab517d41cc2774dba895"
   },
   "web/assets/fashion_samples.json": {
-    "mtime": 1797000946.350455,
-    "seen": 1797002680.6941426,
+    "mtime": 1797133456.6481133,
+    "seen": 1797133781.062657,
     "ast_hash": "3b432dad0aa2bb1769dde0b3d14e0295",
     "semantic_hash": "3b432dad0aa2bb1769dde0b3d14e0295"
   },
   "web/assets/mnist_samples.json": {
-    "mtime": 1796694719.0646102,
-    "seen": 1797002680.694145,
+    "mtime": 1797133455.8684454,
+    "seen": 1797133781.06266,
     "ast_hash": "96ce9dccc0e53c350985a9817d93ff68",
     "semantic_hash": "96ce9dccc0e53c350985a9817d93ff68"
   },
   "web/intro-tunnel.js": {
-    "mtime": 1797002030.855679,
-    "seen": 1797002680.694148,
-    "ast_hash": "312fb30151a4285ca15e505c4caf283b",
-    "semantic_hash": "312fb30151a4285ca15e505c4caf283b"
+    "mtime": 1797133455.8829577,
+    "seen": 1797133781.0626662,
+    "ast_hash": "896e48781daad778f53229718679f0e3",
+    "semantic_hash": "896e48781daad778f53229718679f0e3"
   },
   "web/models/fashion_neuron_atlas.json": {
-    "mtime": 1796959850.6248121,
-    "seen": 1797002680.6941507,
+    "mtime": 1797133456.0492904,
+    "seen": 1797133781.0626693,
     "ast_hash": "8b9d2289a9910ff352ecbc6004500ac8",
     "semantic_hash": "8b9d2289a9910ff352ecbc6004500ac8"
   },
   "web/models/fashion_test_atlas.json": {
-    "mtime": 1797001622.3437097,
-    "seen": 1797002680.6941533,
+    "mtime": 1797133456.1408372,
+    "seen": 1797133781.0626724,
     "ast_hash": "b9a88cd8a6003aeda375c4838b54064e",
     "semantic_hash": "b9a88cd8a6003aeda375c4838b54064e"
   },
   "web/models/neuron_atlas.json": {
-    "mtime": 1796854908.2227848,
-    "seen": 1797002680.694156,
+    "mtime": 1797133456.1789107,
+    "seen": 1797133781.0626757,
     "ast_hash": "5f974bfac72ec933d2f44c8d34bf0149",
     "semantic_hash": "5f974bfac72ec933d2f44c8d34bf0149"
   },
   "web/models/test_atlas.json": {
-    "mtime": 1796794759.2628343,
-    "seen": 1797002680.6941586,
+    "mtime": 1797133456.2015831,
+    "seen": 1797133781.0626788,
     "ast_hash": "7ae66b0cd226a7b6c5ad4a44922a789b",
     "semantic_hash": "7ae66b0cd226a7b6c5ad4a44922a789b"
   },
   "web/preprocess.js": {
-    "mtime": 1796762784.904276,
-    "seen": 1797002680.6941612,
-    "ast_hash": "7674ff60aa46f0775f467e3c0678a4d1",
-    "semantic_hash": "7674ff60aa46f0775f467e3c0678a4d1"
+    "mtime": 1797133456.2755868,
+    "seen": 1797133781.0627072,
+    "ast_hash": "db15f7b1af4a70830ded37134063ec94",
+    "semantic_hash": "db15f7b1af4a70830ded37134063ec94"
   },
   "web/xray-network.js": {
-    "mtime": 1797001017.037597,
-    "seen": 1797002680.694164,
-    "ast_hash": "7c35deaf6421e3e0d18757e1896842df",
-    "semantic_hash": "7c35deaf6421e3e0d18757e1896842df"
+    "mtime": 1797133456.2891142,
+    "seen": 1797133781.0627165,
+    "ast_hash": "015380a5943a96fd235c217ef38f9f29",
+    "semantic_hash": "015380a5943a96fd235c217ef38f9f29"
   },
   "README.md": {
-    "mtime": 1796959966.463817,
-    "seen": 1797002680.694167,
-    "ast_hash": "0f84a4c5ff887c75232cf5fd5595d609",
-    "semantic_hash": "0f84a4c5ff887c75232cf5fd5595d609"
+    "mtime": 1797133455.8604312,
+    "seen": 1797133781.062722,
+    "ast_hash": "1125bc76c9133846d5f4c99999a8a993",
+    "semantic_hash": "1125bc76c9133846d5f4c99999a8a993"
   },
   "web/benchmark.html": {
-    "mtime": 1796959598.279747,
-    "seen": 1797002680.6941693,
-    "ast_hash": "ed30ec87449e8917b49404eb3c98e7d1",
-    "semantic_hash": "ed30ec87449e8917b49404eb3c98e7d1"
+    "mtime": 1797133455.873445,
+    "seen": 1797133781.0627317,
+    "ast_hash": "ee37c085e2595dfc35bfb2d02877dacb",
+    "semantic_hash": "ee37c085e2595dfc35bfb2d02877dacb"
   },
   "web/index.html": {
-    "mtime": 1797002322.622874,
-    "seen": 1797002680.694172,
-    "ast_hash": "2c193d783580137241808fe36ba98bbd",
-    "semantic_hash": "2c193d783580137241808fe36ba98bbd"
+    "mtime": 1797133455.8804474,
+    "seen": 1797133781.0627372,
+    "ast_hash": "ead660be6f966c37f0824be09331d17c",
+    "semantic_hash": "ead660be6f966c37f0824be09331d17c"
   },
   "web/assets/fashion_samples.png": {
     "mtime": 1797000946.348444,
@@ -214,5 +214,83 @@
     "seen": 1797002680.6941817,
     "ast_hash": "0faeb6b50d977b65e331c5d97b9e1f4d",
     "semantic_hash": "0faeb6b50d977b65e331c5d97b9e1f4d"
+  },
+  ".vscode/settings.json": {
+    "mtime": 1797133455.8584297,
+    "seen": 1797133781.0625532,
+    "ast_hash": "fdb8e89c302d988c6d9658561072914e",
+    "semantic_hash": "fdb8e89c302d988c6d9658561072914e"
+  },
+  "src/digitscope/export_umap3d.py": {
+    "mtime": 1797133456.5315702,
+    "seen": 1797133781.0626087,
+    "ast_hash": "d8b0f53837ffb57758d325b3e483db00",
+    "semantic_hash": "d8b0f53837ffb57758d325b3e483db00"
+  },
+  "src/digitscope/export_umap_sprites.py": {
+    "mtime": 1797133456.5335693,
+    "seen": 1797133781.0626118,
+    "ast_hash": "5acf3d4d97cab6941c6ded3c5e68f4af",
+    "semantic_hash": "5acf3d4d97cab6941c6ded3c5e68f4af"
+  },
+  "tests/test_umap3d.py": {
+    "mtime": 1797133456.6411111,
+    "seen": 1797133781.0626507,
+    "ast_hash": "34660ae5636a805274e8bb2ce0b9f3ff",
+    "semantic_hash": "34660ae5636a805274e8bb2ce0b9f3ff"
+  },
+  "web/guided-tour.js": {
+    "mtime": 1797133455.877445,
+    "seen": 1797133781.0626628,
+    "ast_hash": "ce962648b338c5c991ec4854ed9709b5",
+    "semantic_hash": "ce962648b338c5c991ec4854ed9709b5"
+  },
+  "web/models/umap3d_digits.json": {
+    "mtime": 1797133456.2266455,
+    "seen": 1797133781.0626848,
+    "ast_hash": "22a67934e3413c46264da5423d1c85f5",
+    "semantic_hash": "22a67934e3413c46264da5423d1c85f5"
+  },
+  "web/models/umap3d_fashion.json": {
+    "mtime": 1797133456.2605736,
+    "seen": 1797133781.062691,
+    "ast_hash": "0a3dcad855cb683b846f37fa810c6753",
+    "semantic_hash": "0a3dcad855cb683b846f37fa810c6753"
+  },
+  "web/models/umap_sprites_digits.json": {
+    "mtime": 1797133456.2635725,
+    "seen": 1797133781.062698,
+    "ast_hash": "4aa60a3852b652f7e763ca8c529b7a05",
+    "semantic_hash": "4aa60a3852b652f7e763ca8c529b7a05"
+  },
+  "web/models/umap_sprites_fashion.json": {
+    "mtime": 1797133456.2685847,
+    "seen": 1797133781.0627022,
+    "ast_hash": "aac86da9c414da834fad76e90527cf1c",
+    "semantic_hash": "aac86da9c414da834fad76e90527cf1c"
+  },
+  "web/umap-3d.js": {
+    "mtime": 1797133456.2831001,
+    "seen": 1797133781.0627117,
+    "ast_hash": "39165ea455a14ce6d111b298163de011",
+    "semantic_hash": "39165ea455a14ce6d111b298163de011"
+  },
+  "graphify-out/memory/query_20261211_153117_a3960b10_the_10000_digit_umap_appears_low_quality_on_both_d.md": {
+    "mtime": 1797133455.9237516,
+    "seen": 1797133781.0627267,
+    "ast_hash": "95e4aef4438ac6e1672ab8a2c6360372",
+    "semantic_hash": "95e4aef4438ac6e1672ab8a2c6360372"
+  },
+  "web/models/umap_sprites_digits.png": {
+    "mtime": 1797133456.266572,
+    "seen": 1797133781.0627418,
+    "ast_hash": "20fcf7524443a5428cb5463d027faf5c",
+    "semantic_hash": "20fcf7524443a5428cb5463d027faf5c"
+  },
+  "web/models/umap_sprites_fashion.png": {
+    "mtime": 1797133456.273584,
+    "seen": 1797133781.0627465,
+    "ast_hash": "ed5ff50ddbc9366ef8fbd69b5a52af41",
+    "semantic_hash": "ed5ff50ddbc9366ef8fbd69b5a52af41"
   }
 }
