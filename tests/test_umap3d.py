@@ -123,24 +123,24 @@ def test_exported_umap_sprites_schema_and_png(
     meta = json.loads(json_path.read_text(encoding="utf-8"))
     assert meta["version"] == 1
     assert meta["mode"] == expected_mode
-    assert meta["per_class"] == 20
-    assert meta["count"] == 200
-    assert meta["cols"] == 20
+    assert meta["per_class"] == 30
+    assert meta["count"] == 300
+    assert meta["cols"] == 30
     assert meta["rows"] == 10
     assert meta["tile_size"] == 28
-    assert len(meta["items"]) == 200
+    assert len(meta["items"]) == 300
 
     class_counts = {c: 0 for c in range(10)}
     for item in meta["items"]:
         assert 0 <= item["t"] <= 9
         assert 0 <= item["p"] <= 9
-        assert 0 <= item["col"] <= 19
+        assert 0 <= item["col"] <= 29
         assert 0 <= item["row"] <= 9
         class_counts[item["t"]] += 1
         for k in ("x2", "y2", "x3", "y3", "z3"):
             assert math.isfinite(item[k])
 
-    assert all(cnt == 20 for cnt in class_counts.values())
+    assert all(cnt == 30 for cnt in class_counts.values())
 
     with Image.open(png_path) as img:
-        assert img.size == (560, 280)
+        assert img.size == (840, 280)

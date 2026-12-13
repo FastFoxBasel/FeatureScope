@@ -583,7 +583,7 @@
             : [W * 0.10, W * 0.27, W * 0.44, W * 0.60, W * 0.76, W * 0.90];
       }
       const topPad = expanded ? Math.max(58 * dpr, H * 0.085) : H * 0.16;
-      const botPad = expanded ? Math.max(48 * dpr, H * 0.07) : H * 0.12;
+      const botPad = expanded ? Math.max(52 * dpr, H * 0.075) : Math.max(46 * dpr, H * 0.13);
       const spanY = Math.max(80 * dpr, H - topPad - botPad);
       const midY = topPad + spanY * 0.5;
 
@@ -1013,54 +1013,62 @@
         }
       }
 
-      // 5. Bottom live hover / selected / active item readout
+      // 5. Bottom live hover / selected / active item readout (centered between Controls spot & Full screen button)
       const totalNeurons = specs[1].count + specs[2].count + specs[3].count + specs[4].count + specs[5].count;
       const itemWord = arch.itemWord || "Digit";
-      ctx.save();
-      ctx.font = `500 ${(expanded ? 11.5 : 10) * dpr}px "IBM Plex Mono", monospace`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "bottom";
-      const readoutX = expanded ? W * 0.5 : W * 0.43;
-      const readoutY = H - (expanded ? 18 : 11) * dpr;
-      if (hov && layers[hov.layerIdx] && layers[hov.layerIdx][hov.nodeIdx]) {
-        const node = layers[hov.layerIdx][hov.nodeIdx];
-        const pct = (node.act * 100).toFixed(1);
-        ctx.fillStyle = "#ededed";
-        ctx.fillText(
-          `${node.label} · ${pct}% · click or use arrows/WASD to inspect`,
-          readoutX,
-          readoutY
-        );
-      } else if (selVisual && layers[selVisual.layerIdx] && layers[selVisual.layerIdx][selVisual.nodeIdx]) {
-        const node = layers[selVisual.layerIdx][selVisual.nodeIdx];
-        const pct = (node.act * 100).toFixed(1);
-        ctx.fillStyle = "#47a8ff";
-        ctx.fillText(
-          `Inspecting ${node.label} · ${pct}% · click background to close`,
-          readoutX,
-          readoutY
-        );
-      } else if (st) {
-        ctx.fillStyle = "rgba(161, 161, 166, 0.85)";
-        const modeHint = expanded
-          ? `all ${totalNeurons} hidden + output neurons · click or use arrows/WASD`
-          : "click or use arrows/WASD to inspect";
-        ctx.fillText(
-          `${itemWord} #${st.digitIdx + 1}/${st.totalDigits} → Pred ${st.predLabel} · ${modeHint}`,
-          readoutX,
-          readoutY
-        );
-      } else {
-        ctx.fillStyle = "rgba(133, 133, 139, 0.78)";
-        ctx.fillText(
-          expanded
-            ? `Full ${arch.modelName} topology (Input 784 minimized) · click or use arrows/WASD`
-            : "Click or use arrows/WASD to inspect a neuron",
-          readoutX,
-          readoutY
-        );
+      const leftReserve = (expanded ? 305 : 275) * dpr;
+      const rightReserve = (expanded ? 140 : 122) * dpr;
+      const availW = W - leftReserve - rightReserve;
+      if (availW >= 120 * dpr) {
+        ctx.save();
+        ctx.font = `500 ${(expanded ? 11.5 : 10) * dpr}px "IBM Plex Mono", monospace`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const readoutX = leftReserve + availW * 0.5;
+        const readoutY = H - (expanded ? 22 : 16) * dpr;
+        const maxReadoutW = availW - 12 * dpr;
+        if (hov && layers[hov.layerIdx] && layers[hov.layerIdx][hov.nodeIdx]) {
+          const node = layers[hov.layerIdx][hov.nodeIdx];
+          const pct = (node.act * 100).toFixed(1);
+          ctx.fillStyle = "#ededed";
+          ctx.fillText(
+            `${node.label} · ${pct}% · click to inspect`,
+            readoutX,
+            readoutY,
+            maxReadoutW
+          );
+        } else if (selVisual && layers[selVisual.layerIdx] && layers[selVisual.layerIdx][selVisual.nodeIdx]) {
+          const node = layers[selVisual.layerIdx][selVisual.nodeIdx];
+          const pct = (node.act * 100).toFixed(1);
+          ctx.fillStyle = "#47a8ff";
+          ctx.fillText(
+            `Inspecting ${node.label} · ${pct}% · click empty space to close`,
+            readoutX,
+            readoutY,
+            maxReadoutW
+          );
+        } else if (st) {
+          ctx.fillStyle = "rgba(161, 161, 166, 0.85)";
+          const modeHint = expanded ? `all ${totalNeurons} neurons` : "click a neuron to inspect";
+          ctx.fillText(
+            `${itemWord} #${st.digitIdx + 1}/${st.totalDigits} → Pred ${st.predLabel} · ${modeHint}`,
+            readoutX,
+            readoutY,
+            maxReadoutW
+          );
+        } else {
+          ctx.fillStyle = "rgba(133, 133, 139, 0.78)";
+          ctx.fillText(
+            expanded
+              ? `Full ${arch.modelName} topology (Input 784 minimized)`
+              : "Click a neuron to inspect",
+            readoutX,
+            readoutY,
+            maxReadoutW
+          );
+        }
+        ctx.restore();
       }
-      ctx.restore();
     }
   }
 

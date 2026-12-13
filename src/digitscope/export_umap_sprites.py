@@ -1,13 +1,13 @@
-"""Export 200-image (20/class) UMAP sprite sheets + metadata for Digits and Fashion-MNIST.
+"""Export 300-image (30/class) UMAP sprite sheets + metadata for Digits and Fashion-MNIST.
 
 Run:
     python -m digitscope.export_umap_sprites
 
 Produces:
-- web/models/umap_sprites_digits.png   (560x280 grayscale 20x10 sprite grid)
-- web/models/umap_sprites_digits.json  (200 sample coords in 2D & 3D)
-- web/models/umap_sprites_fashion.png  (560x280 grayscale 20x10 sprite grid)
-- web/models/umap_sprites_fashion.json (200 sample coords in 2D & 3D)
+- web/models/umap_sprites_digits.png   (840x280 grayscale 30x10 sprite grid)
+- web/models/umap_sprites_digits.json  (300 sample coords in 2D & 3D)
+- web/models/umap_sprites_fashion.png  (840x280 grayscale 30x10 sprite grid)
+- web/models/umap_sprites_fashion.json (300 sample coords in 2D & 3D)
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ def _select_diverse_class_indices(
     true_labels: np.ndarray,
     pred_labels: np.ndarray,
     cls: int,
-    per_class: int = 20,
+    per_class: int = 30,
 ) -> list[int]:
     """Select ``per_class`` spatially diverse indices for class ``cls`` via farthest-point sampling."""
     cls_mask = true_labels == cls
@@ -57,7 +57,7 @@ def _select_diverse_class_indices(
     medoid_pos = int(np.argmin(((pool_pts - centroid) ** 2).sum(axis=1)))
     selected.append(int(pool[medoid_pos]))
 
-    n_mistakes = min(2, len(mistake_indices))
+    n_mistakes = min(3, len(mistake_indices))
     target_correct = per_class - n_mistakes
     remaining = np.array([i for i in pool if i != selected[0]], dtype=np.int64)
 
@@ -103,7 +103,7 @@ def export_sprites_for_mode(
     out_png: Path,
     out_json: Path,
     raw_imgs: np.ndarray,
-    per_class: int = 20,
+    per_class: int = 30,
 ) -> dict:
     atlas_2d = json.loads(atlas_2d_path.read_text(encoding="utf-8"))
     umap_3d = json.loads(umap_3d_path.read_text(encoding="utf-8"))

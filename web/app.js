@@ -210,8 +210,8 @@ const MODE_CONFIGS = {
       neuronAtlas: "./models/neuron_atlas.json?v=fs1",
       neuronSprites: "./models/neuron_sprites.png?v=fs1",
       umap3d: "./models/umap3d_digits.json?v=fs1",
-      umapSpritesJson: "./models/umap_sprites_digits.json?v=fs2",
-      umapSpritesImg: "./models/umap_sprites_digits.png?v=fs2",
+      umapSpritesJson: "./models/umap_sprites_digits.json?v=fs3",
+      umapSpritesImg: "./models/umap_sprites_digits.png?v=fs3",
     },
     normalizeInput: true,
     eraseValue: NORM_BLACK,
@@ -242,7 +242,7 @@ const MODE_CONFIGS = {
         'Strokes pass through 1998 MNIST center-of-mass framing and horizontal overlap merging (keeping two-stroke <code>4</code>, <code>5</code>, and <code>7</code> intact) before scoring both ONNX models locally.',
       meta: "6 layers · 14 ONNX outputs",
       canvasTitle: "Multi-digit canvas",
-      canvasHint: "Draw a digit or number · right-click to erase",
+      canvasHint: "Hold left-click to draw · Hold right-click to erase",
       presetsLabel: "Challenge presets",
       decodedBaseLbl: "Baseline sequence",
       decodedHardLbl: "Hardened sequence",
@@ -286,8 +286,8 @@ const MODE_CONFIGS = {
       neuronAtlas: "./models/fashion_neuron_atlas.json?v=fs1",
       neuronSprites: "./models/fashion_neuron_sprites.png?v=fs1",
       umap3d: "./models/umap3d_fashion.json?v=fs1",
-      umapSpritesJson: "./models/umap_sprites_fashion.json?v=fs2",
-      umapSpritesImg: "./models/umap_sprites_fashion.png?v=fs2",
+      umapSpritesJson: "./models/umap_sprites_fashion.json?v=fs3",
+      umapSpritesImg: "./models/umap_sprites_fashion.png?v=fs3",
     },
     normalizeInput: false, // RAW [0.0, 1.0] float32 — NO mean/std normalization!
     eraseValue: 0.0,
@@ -318,7 +318,7 @@ const MODE_CONFIGS = {
         'Garments are framed to raw <code>[0, 1]</code> <code>28×28</code> grayscale (no MNIST mean/std scaling) and scored by both TinyVGG and the 2-stage Weighted Cascade in WebAssembly.',
       meta: "6 layers · 21 ONNX outputs",
       canvasTitle: "Multi-garment canvas",
-      canvasHint: "Sketch a garment or sample real Fashion-MNIST · right-click to erase",
+      canvasHint: "Hold left-click to sketch · Hold right-click to erase",
       presetsLabel: "Fashion samples & sketches",
       decodedBaseLbl: "TinyVGG prediction",
       decodedHardLbl: "Cascade prediction",
@@ -1862,8 +1862,8 @@ function updateUmap2dStatus() {
   const el = document.getElementById("umap-2d-status");
   if (!el) return;
   const st = store();
-  const imgCount = st.umapSpritesMeta ? st.umapSpritesMeta.count : 200;
-  const perClass = st.umapSpritesMeta ? st.umapSpritesMeta.per_class : 20;
+  const imgCount = st.umapSpritesMeta ? st.umapSpritesMeta.count : 300;
+  const perClass = st.umapSpritesMeta ? st.umapSpritesMeta.per_class : 30;
   const base =
     umapDisplayMode === "images"
       ? `2D · ${imgCount} images (${perClass}/class) · Drag to pan · Scroll to zoom`
@@ -1897,7 +1897,7 @@ async function setUmapDisplayMode(repr) {
     const st = store();
     if (!st.umapSpritesMeta || !st.umapSpritesImg) {
       const status2d = document.getElementById("umap-2d-status");
-      if (status2d && umapViewMode === "2d") status2d.textContent = "Loading 200 sample images…";
+      if (status2d && umapViewMode === "2d") status2d.textContent = "Loading 300 sample images…";
       const sprites = await ensureUmapSpritesLoaded(activeMode);
       if (sprites && umap3dViewer) {
         umap3dViewer.setSpriteData(sprites);
@@ -2337,7 +2337,7 @@ function renderUmapPoints(points, activeIdx) {
       ctx.fillStyle = "#85858b";
       ctx.font = '12px "IBM Plex Mono", monospace';
       ctx.textAlign = "center";
-      ctx.fillText("Loading 200 sample images…", cssW / 2, cssH / 2);
+      ctx.fillText("Loading 300 sample images…", cssW / 2, cssH / 2);
     } else {
       const meta = st.umapSpritesMeta;
       const img = st.umapSpritesImg;
@@ -2769,9 +2769,13 @@ function syncStaticModeCopy() {
   document.getElementById("prob-legend-base").textContent = c.baseLegend;
   document.getElementById("prob-legend-hard").textContent = c.hardLegend;
 
-  // X-ray panel labels & Fashion specialist toggle
+  // X-ray panel labels & Fashion specialist toggle + explainers
   document.getElementById("xray-panel-sub").textContent = c.lab.xraySub;
   if (fashionStageControlsEl) fashionStageControlsEl.hidden = !isFashion;
+  const cascadeExplainerEl = document.getElementById("fashion-cascade-explainer");
+  if (cascadeExplainerEl) cascadeExplainerEl.hidden = !isFashion;
+  const specNoteEl = document.getElementById("xray-specialist-note");
+  if (specNoteEl) specNoteEl.hidden = !(isFashion && fashionStage === "specialist");
 
   document.getElementById("decomp-c1-title").textContent = c.lab.decomp[0][0];
   document.getElementById("decomp-c1-sub").textContent = c.lab.decomp[0][1];
@@ -2805,6 +2809,9 @@ function setFashionStage(nextStage) {
   document.querySelectorAll("#fashion-stage-toggle .seg-toggle__btn").forEach((btn) => {
     btn.classList.toggle("is-active", btn.dataset.stage === fashionStage);
   });
+
+  const specNoteEl = document.getElementById("xray-specialist-note");
+  if (specNoteEl) specNoteEl.hidden = !(activeMode === "fashion" && fashionStage === "specialist");
 
   if (activeMode === "fashion" && nnGraph) {
     nnGraph.setArchitecture(getActiveArchConfig());
@@ -4798,8 +4805,21 @@ const studioApi = {
   exitNnFullscreen: () => exitNnFullscreenFn(),
   setLenisEnabled: (enabled) => {
     if (!lenisInstance) return;
-    if (enabled) lenisInstance.start();
-    else lenisInstance.stop();
+    if (enabled) {
+      lenisInstance.start();
+      lenisInstance.resize();
+    } else {
+      lenisInstance.stop();
+    }
+  },
+  syncScrollLayout: ({ resetTop = false } = {}) => {
+    if (resetTop) {
+      if (lenisInstance) lenisInstance.scrollTo(0, { immediate: true });
+      window.scrollTo({ top: 0, behavior: "auto" });
+    }
+    requestAnimationFrame(() => {
+      if (lenisInstance) lenisInstance.resize();
+    });
   },
   revealFullStudio: () => {
     playHeroReveal();

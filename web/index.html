@@ -10,7 +10,7 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css?v=fs12" />
+    <link rel="stylesheet" href="./styles.css?v=fs17" />
   </head>
   <body class="intro-active">
     <!-- Paper-Tube Free-Fall Intro (idle horizontal spin -> click button to zoom & dim) -->
@@ -116,6 +116,18 @@
       </div>
     </section>
 
+    <div class="tour-interstitial" id="tour-interstitial" hidden role="dialog" aria-modal="true" aria-live="polite" aria-label="Next guided tour phase">
+      <div class="tour-interstitial__inner">
+        <span class="tour-interstitial__kicker mono" id="tour-interstitial-kicker">PHASE 01 OF 08</span>
+        <h2 class="tour-interstitial__title" id="tour-interstitial-title"></h2>
+        <p class="tour-interstitial__sub" id="tour-interstitial-sub"></p>
+        <button class="btn btn--primary tour-interstitial__btn" id="tour-interstitial-btn" type="button">
+          Continue
+        </button>
+        <span class="tour-interstitial__skip mono">Press any key or tap Continue</span>
+      </div>
+    </div>
+
     <main class="page">
       <!-- HERO: Asymmetric workbench header with tabular telemetry -->
       <section class="section hero" id="hero">
@@ -217,7 +229,7 @@
             <div class="canvas-frame" id="canvas-frame">
               <canvas id="draw-canvas" width="440" height="275"></canvas>
               <canvas id="box-overlay-canvas" width="440" height="275"></canvas>
-              <div class="canvas-hint" id="canvas-hint">Draw a digit or number · right-click to erase</div>
+              <div class="canvas-hint" id="canvas-hint">Hold left-click to draw · Hold right-click to erase</div>
             </div>
 
             <div class="controls" id="canvas-brush-controls">
@@ -226,6 +238,10 @@
                 <input id="brush-size" type="range" min="8" max="28" value="16" />
                 <span class="mono slider-val" id="brush-value">16px</span>
               </label>
+              <div class="canvas-input-legend mono" id="canvas-input-legend">
+                <span><kbd class="kbd">LMB</kbd> Hold left-click to draw</span>
+                <span><kbd class="kbd">RMB</kbd> Hold right-click to erase</span>
+              </div>
             </div>
 
             <div class="subblock" id="block-presets">
@@ -349,6 +365,18 @@
               </div>
             </div>
 
+            <div class="cascade-explainer" id="fashion-cascade-explainer" hidden>
+              <div class="cascade-explainer__head mono">How the Weighted Specialist works</div>
+              <p class="cascade-explainer__body">
+                First, the 10-class <strong>Base Large CNN</strong> scores the garment. Because
+                <strong>T-shirt/top</strong>, <strong>Coat</strong>, and <strong>Shirt</strong> look
+                similar at 28×28, whenever the base model predicts one of those three, a 2nd-stage
+                <strong>Weighted 3-Class Specialist</strong> (trained with class weights on those three
+                classes) automatically re-scores their combined probability mass—leaving the other 7
+                classes untouched.
+              </p>
+            </div>
+
             <div class="prob-head">
               <span class="prob-title" id="prob-title">Class probabilities (0–9)</span>
               <div class="prob-legend">
@@ -390,6 +418,12 @@
                   <button class="seg-toggle__btn" type="button" data-stage="specialist">Weighted Specialist</button>
                 </div>
               </div>
+            </div>
+
+            <div class="xray-specialist-note" id="xray-specialist-note" hidden>
+              <strong>Weighted Specialist CNN:</strong> trained with class-weighted loss specifically to
+              separate <strong>T-shirt/top</strong>, <strong>Coat</strong>, and <strong>Shirt</strong>
+              whenever the Base Large CNN predicts one of those three.
             </div>
 
             <div class="xray-all-digits-strip" id="xray-all-digits-strip">
@@ -517,6 +551,22 @@
                       <div class="nn-ins__chips" id="nn-ins-outputs"></div>
                     </div>
                   </aside>
+
+                  <div
+                    class="nn-controls-spot"
+                    id="nn-controls-spot"
+                    aria-label="Controls: use WASD or arrow keys to navigate neurons"
+                  >
+                    <span class="nn-controls-spot__label mono">Controls</span>
+                    <span class="nn-controls-spot__group" aria-hidden="true">
+                      <kbd class="kbd kbd--xs">W</kbd><kbd class="kbd kbd--xs">A</kbd><kbd class="kbd kbd--xs">S</kbd><kbd class="kbd kbd--xs">D</kbd>
+                    </span>
+                    <span class="nn-controls-spot__sep">or</span>
+                    <span class="nn-controls-spot__group" aria-hidden="true">
+                      <kbd class="kbd kbd--xs">↑</kbd><kbd class="kbd kbd--xs">↓</kbd><kbd class="kbd kbd--xs">←</kbd><kbd class="kbd kbd--xs">→</kbd>
+                    </span>
+                    <span class="nn-controls-spot__action">Navigate</span>
+                  </div>
 
                   <button
                     class="nn-fullscreen-btn"
@@ -693,10 +743,10 @@
     <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.20/dist/lenis.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
     <script src="./preprocess.js?v=fs1"></script>
-    <script src="./xray-network.js?v=fs9"></script>
+    <script src="./xray-network.js?v=fs10"></script>
     <script src="./intro-tunnel.js?v=fs5"></script>
-    <script src="./umap-3d.js?v=fs3"></script>
-    <script src="./guided-tour.js?v=fs4"></script>
-    <script src="./app.js?v=fs15"></script>
+    <script src="./umap-3d.js?v=fs4"></script>
+    <script src="./guided-tour.js?v=fs7"></script>
+    <script src="./app.js?v=fs18"></script>
   </body>
 </html>

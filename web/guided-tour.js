@@ -46,6 +46,16 @@
   let topbarSkipBtn = null;
   let footHintEl = null;
 
+  // Phase interstitial overlay state
+  let interstitialEl = null;
+  let interstitialKickerEl = null;
+  let interstitialTitleEl = null;
+  let interstitialSubEl = null;
+  let interstitialBtn = null;
+  let interstitialFadeTimer = null;
+  let interstitialOnReveal = null;
+  let interstitialVisible = false;
+
   function queryShellRefs() {
     shellEl = document.getElementById("tour-shell");
     cardEl = document.getElementById("tour-card");
@@ -60,6 +70,11 @@
     skipBtn = document.getElementById("tour-skip-btn");
     topbarSkipBtn = document.getElementById("tour-topbar-skip");
     footHintEl = document.getElementById("tour-foot-hint");
+    interstitialEl = document.getElementById("tour-interstitial");
+    interstitialKickerEl = document.getElementById("tour-interstitial-kicker");
+    interstitialTitleEl = document.getElementById("tour-interstitial-title");
+    interstitialSubEl = document.getElementById("tour-interstitial-sub");
+    interstitialBtn = document.getElementById("tour-interstitial-btn");
   }
 
   function safeGetStorage(key) {
@@ -239,7 +254,7 @@
       },
       7: {
         title: isFashion ? "10,000-garment UMAP projection" : "10,000-digit UMAP projection",
-        desc: "Pan and zoom in 2D, switch to 3D to orbit the embedding space, or toggle Dots / Images to inspect 20 representative samples per class.",
+        desc: "Pan and zoom in 2D, switch to 3D to orbit the embedding space, or toggle Dots / Images to inspect 30 representative samples per class.",
       },
       8: {
         title: "Dual 10×10 error atlas",
@@ -247,6 +262,110 @@
       },
     };
     return metas[step] || metas[1];
+  }
+
+  function getInterstitialMeta(step) {
+    const st = studio ? studio.getState() : { activeMode: "digits" };
+    const isFashion = st.activeMode === "fashion";
+    const item = isFashion ? "garment" : "digit";
+    const items = {
+      1: {
+        title: "Choose your dataset",
+        sub: "Start with handwritten Digits or Fashion garments — both run live in your browser.",
+      },
+      2: {
+        title: isFashion ? "Sketch or sample a garment" : "Draw or load a digit",
+        sub: `Hold left-click to draw, hold right-click to erase, or pick a ready-made ${item}.`,
+      },
+      3: {
+        title: "Stress-test with distortions",
+        sub: `Rotate, shift, or add noise to see how the framing and neural network handle messy ${item}s.`,
+      },
+      4: {
+        title: "Two models go head-to-head",
+        sub: isFashion
+          ? "Watch BaseLineFashionCNN duel the Hardened Fashion Cascade and its Weighted Specialist."
+          : "Watch a simple BaselineCNN duel a HardenedCNN on your exact drawing.",
+      },
+      5: {
+        title: "See inside every layer",
+        sub: `Watch your ${item} break down into edges, shapes, parts, and key regions.`,
+      },
+      6: {
+        title: "Follow the active neurons",
+        sub: "Trace the strongest neurons left to right to see what drove the final answer.",
+      },
+      7: {
+        title: "Explore the 10,000-item map",
+        sub: `See where your ${item} lands in 2D or 3D, or switch from dots to real sample images.`,
+      },
+      8: {
+        title: "Inspect real test mistakes",
+        sub: "Compare where each model got tricked on 10,000 test examples side by side.",
+      },
+    };
+    return items[step] || items[1];
+  }
+
+  function clearInterstitialTimers() {
+    if (interstitialFadeTimer) {
+      clearTimeout(interstitialFadeTimer);
+      interstitialFadeTimer = null;
+    }
+  }
+
+  function hidePhaseInterstitial({ immediate = false, triggerReveal = false } = {}) {
+    clearInterstitialTimers();
+    const cb = interstitialOnReveal;
+    interstitialOnReveal = null;
+    interstitialVisible = false;
+
+    if (!interstitialEl) {
+      if (studio && studio.syncScrollLayout) studio.syncScrollLayout({ resetTop: true });
+      if (triggerReveal && cb) cb();
+      return;
+    }
+
+    if (immediate) {
+      interstitialEl.classList.remove("is-visible");
+      interstitialEl.hidden = true;
+      if (studio && studio.syncScrollLayout) studio.syncScrollLayout({ resetTop: true });
+      if (triggerReveal && cb) cb();
+      return;
+    }
+
+    interstitialEl.classList.remove("is-visible");
+    interstitialFadeTimer = setTimeout(() => {
+      interstitialFadeTimer = null;
+      if (interstitialEl) interstitialEl.hidden = true;
+      if (studio && studio.syncScrollLayout) studio.syncScrollLayout({ resetTop: true });
+      if (triggerReveal && cb) cb();
+    }, 450);
+  }
+
+  function showPhaseInterstitial(step, { onReveal } = {}) {
+    clearInterstitialTimers();
+    if (!interstitialEl) {
+      if (onReveal) onReveal();
+      return;
+    }
+
+    const meta = getInterstitialMeta(step);
+    interstitialKickerEl.textContent = `PHASE ${String(step).padStart(2, "0")} OF 0${TOTAL_STEPS}`;
+    interstitialTitleEl.textContent = meta.title;
+    interstitialSubEl.textContent = meta.sub;
+    interstitialOnReveal = onReveal || null;
+    interstitialVisible = true;
+
+    interstitialEl.classList.remove("is-visible");
+    interstitialEl.hidden = false;
+
+    // Force reflow so opacity transition starts cleanly
+    void interstitialEl.offsetWidth;
+    interstitialEl.classList.add("is-visible");
+    requestAnimationFrame(() => {
+      interstitialBtn?.focus({ preventScroll: true });
+    });
   }
 
   function renderProgressAndHeader() {
@@ -389,6 +508,7 @@
       } else {
         gridSlot.hidden = true;
       }
+      if (studio && studio.syncScrollLayout) studio.syncScrollLayout();
     }
   }
 
@@ -506,7 +626,7 @@
   // ---------------------------------------------------------------------------
   // Step Rendering (Mount Live Elements into Compact Card)
   // ---------------------------------------------------------------------------
-  function buildStepBody(step) {
+  function buildStepBody(step, { deferAutoStart = false } = {}) {
     bodyEl.innerHTML = "";
 
     if (step === 1) {
@@ -645,7 +765,11 @@
       });
 
       decompStage = 0;
-      startDecompAuto();
+      if (deferAutoStart) {
+        applyDecompStage(0);
+      } else {
+        startDecompAuto();
+      }
       return;
     }
 
@@ -659,6 +783,7 @@
       mountNode("fashion-stage-controls", toolbar);
       wrap.appendChild(toolbar);
 
+      mountNode("xray-specialist-note", wrap);
       mountNode("nn-graph-wrap", wrap);
 
       const traceCard = document.createElement("div");
@@ -712,7 +837,11 @@
       });
 
       traceLayer = 0;
-      startTraceAuto();
+      if (deferAutoStart) {
+        renderTraceLayer(0);
+      } else {
+        startTraceAuto();
+      }
       return;
     }
 
@@ -777,12 +906,23 @@
     }
     currentStep = clamped;
     renderProgressAndHeader();
-    buildStepBody(currentStep);
+    buildStepBody(currentStep, { deferAutoStart: true });
+    if (studio && studio.setLenisEnabled) studio.setLenisEnabled(true);
+    if (studio && studio.syncScrollLayout) studio.syncScrollLayout({ resetTop: true });
 
     // Ensure occlusion map is fresh when entering Step 5
     if (currentStep === 5 && studio && studio.getState().hasInk) {
       studio.scheduleInference(true);
     }
+
+    const revealedStep = currentStep;
+    showPhaseInterstitial(revealedStep, {
+      onReveal: () => {
+        if (!active || currentStep !== revealedStep) return;
+        if (revealedStep === 5) startDecompAuto();
+        else if (revealedStep === 6) startTraceAuto();
+      },
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -799,17 +939,23 @@
     document.body.classList.remove("intro-active");
     document.body.classList.add("tour-active");
     shellEl.hidden = false;
-    if (studio) studio.setLenisEnabled(false);
+    if (studio) studio.setLenisEnabled(true);
 
     renderProgressAndHeader();
-    buildStepBody(1);
-    window.scrollTo({ top: 0, behavior: "auto" });
+    buildStepBody(1, { deferAutoStart: true });
+    if (studio && studio.syncScrollLayout) {
+      studio.syncScrollLayout({ resetTop: true });
+    } else {
+      window.scrollTo({ top: 0, behavior: "auto" });
+    }
+    showPhaseInterstitial(1);
   }
 
   async function stop({ revealStudio = true, markSeen: shouldMark = true } = {}) {
     if (!active) return;
     active = false;
     clearStepTimers();
+    hidePhaseInterstitial({ immediate: true, triggerReveal: false });
 
     if (studio && studio.getState().isFullscreen) {
       await studio.exitNnFullscreen();
@@ -842,6 +988,8 @@
     }
 
     if (revealStudio && studio) {
+      studio.setLenisEnabled(true);
+      if (studio.syncScrollLayout) studio.syncScrollLayout({ resetTop: true });
       studio.revealFullStudio();
     }
   }
@@ -867,30 +1015,62 @@
       stop({ revealStudio: true, markSeen: true });
     });
 
-    window.addEventListener("keydown", (e) => {
-      if (!active) return;
-      if (e.altKey || e.ctrlKey || e.metaKey) return;
-      if (studio && studio.getState().isFullscreen) return;
-
-      const tag = document.activeElement ? document.activeElement.tagName : "";
-      if (
-        document.activeElement &&
-        (document.activeElement.id === "nn-graph-canvas" ||
-          tag === "INPUT" ||
-          tag === "TEXTAREA" ||
-          tag === "SELECT")
-      ) {
-        return;
-      }
-
-      if (e.key === "ArrowRight") {
-        e.preventDefault();
-        if (currentStep < TOTAL_STEPS) goToStep(currentStep + 1);
-      } else if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        if (currentStep > 1) goToStep(currentStep - 1);
+    interstitialBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (interstitialVisible) {
+        hidePhaseInterstitial({ immediate: false, triggerReveal: true });
       }
     });
+
+    const IGNORED_INTERSTITIAL_KEYS = new Set([
+      "Shift",
+      "Control",
+      "Alt",
+      "Meta",
+      "CapsLock",
+      "NumLock",
+      "ScrollLock",
+      "Dead",
+      "OS",
+      "Fn",
+      "AltGraph",
+    ]);
+
+    window.addEventListener(
+      "keydown",
+      (e) => {
+        if (!active) return;
+        if (interstitialVisible) {
+          if (e.repeat || IGNORED_INTERSTITIAL_KEYS.has(e.key)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          hidePhaseInterstitial({ immediate: false, triggerReveal: true });
+          return;
+        }
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        if (studio && studio.getState().isFullscreen) return;
+
+        const tag = document.activeElement ? document.activeElement.tagName : "";
+        if (
+          document.activeElement &&
+          (document.activeElement.id === "nn-graph-canvas" ||
+            tag === "INPUT" ||
+            tag === "TEXTAREA" ||
+            tag === "SELECT")
+        ) {
+          return;
+        }
+
+        if (e.key === "ArrowRight") {
+          e.preventDefault();
+          if (currentStep < TOTAL_STEPS) goToStep(currentStep + 1);
+        } else if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          if (currentStep > 1) goToStep(currentStep - 1);
+        }
+      },
+      true
+    );
 
     // Reactive updates from app.js
     window.addEventListener("featurescope:inference", () => {
@@ -920,6 +1100,7 @@
       }
       if (currentStep === 7 && studio) requestAnimationFrame(() => studio.renderUmap());
       if (currentStep === 8 && studio) studio.renderAtlas();
+      if (studio && studio.syncScrollLayout) studio.syncScrollLayout();
     });
 
     window.addEventListener("featurescope:stagechange", () => {
@@ -932,6 +1113,7 @@
       if (currentStep === 6) renderTraceLayer(traceLayer);
       if (currentStep === 7 && studio) requestAnimationFrame(() => studio.renderUmap());
       if (currentStep === 8 && studio) studio.renderAtlas();
+      if (studio && studio.syncScrollLayout) studio.syncScrollLayout();
     });
 
     window.addEventListener("featurescope:neuronselect", (e) => {

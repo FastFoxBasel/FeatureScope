@@ -135,7 +135,7 @@
     const cy = mvp[1] * x + mvp[5] * y + mvp[9] * z + mvp[13];
     const cz = mvp[2] * x + mvp[6] * y + mvp[10] * z + mvp[14];
     const cw = mvp[3] * x + mvp[7] * y + mvp[11] * z + mvp[15];
-    if (cw <= 0.05) return null;
+    if (cw <= 0.03) return null;
     const ndcX = cx / cw;
     const ndcY = cy / cw;
     const ndcZ = cz / cw;
@@ -190,8 +190,8 @@
     void main() {
       vec4 viewPos = uView * vec4(aPos, 1.0);
       gl_Position = uMvp * vec4(aPos, 1.0);
-      float dist = max(1.1, -viewPos.z);
-      gl_PointSize = clamp(aSize * uDpr * (3.1 / dist), 1.5, 16.0);
+      float dist = max(0.35, -viewPos.z);
+      gl_PointSize = clamp(aSize * uDpr * (2.6 / dist), 1.5, 22.0);
       vColor = aColor;
       vAlpha = aAlpha;
       vShade = clamp(1.16 - (dist - 1.7) * 0.13, 0.56, 1.15);
@@ -360,8 +360,8 @@
         return;
       }
       if (displayMode === "images") {
-        const imgCount = spriteMeta ? spriteMeta.count : 200;
-        const perClass = spriteMeta ? spriteMeta.per_class : 20;
+        const imgCount = spriteMeta ? spriteMeta.count : 300;
+        const perClass = spriteMeta ? spriteMeta.per_class : 30;
         statusEl.textContent = `3D · ${imgCount} images (${perClass}/class) · Drag to orbit · Scroll to zoom`;
         return;
       }
@@ -580,7 +580,7 @@
         distance * cosP * Math.cos(yaw),
       ];
       const view = mat4LookAt(eye, [0, 0, 0], [0, 1, 0]);
-      const proj = mat4Perspective(FOV_RAD, cssW / Math.max(1, cssH), 0.1, 20.0);
+      const proj = mat4Perspective(FOV_RAD, cssW / Math.max(1, cssH), 0.02, 22.0);
       const mvp = mat4Multiply(proj, view);
       return { view, mvp };
     }
@@ -689,7 +689,7 @@
           ctx.font = '12px "IBM Plex Mono", monospace';
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText("Loading 200 sample images…", cssW / 2, cssH / 2);
+          ctx.fillText("Loading 300 sample images…", cssW / 2, cssH / 2);
           return;
         }
         const tileSize = spriteMeta.tile_size || 28;
@@ -703,7 +703,7 @@
 
         for (let i = 0; i < projTiles.length; i++) {
           const tile = projTiles[i];
-          const sz = clamp(44 / tile.w, 10, 32);
+          const sz = clamp(42 / tile.w, 9, 54);
           const half = sz * 0.5;
           const dx = tile.sx - half;
           const dy = tile.sy - half;
@@ -914,7 +914,7 @@
           e.preventDefault();
           e.stopPropagation();
           stopSpin();
-          distance = clamp(distance * (1 + e.deltaY * 0.0011), 1.45, 6.2);
+          distance = clamp(distance * (1 + e.deltaY * 0.0011), 0.28, 6.8);
           render();
         },
         { passive: false }
