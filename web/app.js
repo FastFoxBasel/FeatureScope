@@ -1960,8 +1960,38 @@ document.querySelectorAll("#umap-dim-toggle .seg-toggle__btn").forEach((btn) => 
   });
 });
 
+function zoomUmap2dBy(factor) {
+  const prevZoom = umap2dCam.zoom;
+  const nextZoom = Math.max(0.75, Math.min(14.0, prevZoom * factor));
+  if (Math.abs(nextZoom - prevZoom) < 1e-5) return;
+  const ratio = nextZoom / prevZoom;
+  umap2dCam.panX *= ratio;
+  umap2dCam.panY *= ratio;
+  umap2dCam.zoom = nextZoom;
+  updateUmap2dStatus();
+  renderUmapPoints(lastUmapPoints, lastUmapActiveIdx);
+}
+
+document.getElementById("umap-2d-zoom-in")?.addEventListener("click", () => {
+  zoomUmap2dBy(1.35);
+});
+
+document.getElementById("umap-2d-zoom-out")?.addEventListener("click", () => {
+  zoomUmap2dBy(1 / 1.35);
+});
+
 document.getElementById("umap-2d-reset-btn")?.addEventListener("click", () => {
   resetUmap2dView();
+});
+
+document.getElementById("umap-3d-zoom-in")?.addEventListener("click", () => {
+  const viewer = initUmap3dViewer();
+  if (viewer && viewer.zoomBy) viewer.zoomBy(0.75);
+});
+
+document.getElementById("umap-3d-zoom-out")?.addEventListener("click", () => {
+  const viewer = initUmap3dViewer();
+  if (viewer && viewer.zoomBy) viewer.zoomBy(1.33);
 });
 
 document.getElementById("umap-3d-spin-btn")?.addEventListener("click", () => {
@@ -2075,25 +2105,77 @@ let umap2dNavBound = false;
 function bindUmap2dNavHandlers(canvas) {
   if (umap2dNavBound || !canvas) return;
   umap2dNavBound = true;
-  let dragging = false;
+  const activePointers = new Map();
   let lastX = 0;
   let lastY = 0;
+  let prevPinchDist = 0;
+  let prevPinchMidX = 0;
+  let prevPinchMidY = 0;
+
+  function getPinchState() {
+    const pts = Array.from(activePointers.values());
+    if (pts.length < 2) return null;
+    const dx = pts[1].x - pts[0].x;
+    const dy = pts[1].y - pts[0].y;
+    return {
+      dist: Math.hypot(dx, dy),
+      midX: (pts[0].x + pts[1].x) * 0.5,
+      midY: (pts[0].y + pts[1].y) * 0.5,
+    };
+  }
 
   canvas.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
-    dragging = true;
-    lastX = e.clientX;
-    lastY = e.clientY;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     canvas.classList.add("is-dragging");
     try {
       canvas.setPointerCapture(e.pointerId);
     } catch (_) {
       // ignore
     }
+    if (activePointers.size === 1) {
+      lastX = e.clientX;
+      lastY = e.clientY;
+    } else if (activePointers.size >= 2) {
+      const p = getPinchState();
+      if (p) {
+        prevPinchDist = p.dist;
+        prevPinchMidX = p.midX;
+        prevPinchMidY = p.midY;
+      }
+    }
   });
 
   canvas.addEventListener("pointermove", (e) => {
-    if (!dragging) return;
+    if (!activePointers.has(e.pointerId)) return;
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointers.size >= 2) {
+      const p = getPinchState();
+      if (!p) return;
+      if (prevPinchDist > 4 && p.dist > 4) {
+        const rect = canvas.getBoundingClientRect();
+        const mx = p.midX - rect.left;
+        const my = p.midY - rect.top;
+        const hw = rect.width * 0.5;
+        const hh = rect.height * 0.5;
+
+        const prevZoom = umap2dCam.zoom;
+        const nextZoom = Math.max(0.75, Math.min(14.0, prevZoom * (p.dist / prevPinchDist)));
+        const ratio = nextZoom / prevZoom;
+        umap2dCam.panX = mx - hw - (mx - hw - umap2dCam.panX) * ratio + (p.midX - prevPinchMidX);
+        umap2dCam.panY = my - hh - (my - hh - umap2dCam.panY) * ratio + (p.midY - prevPinchMidY);
+        umap2dCam.zoom = nextZoom;
+
+        updateUmap2dStatus();
+        renderUmapPoints(lastUmapPoints, lastUmapActiveIdx);
+      }
+      prevPinchDist = p.dist;
+      prevPinchMidX = p.midX;
+      prevPinchMidY = p.midY;
+      return;
+    }
+
     const dx = e.clientX - lastX;
     const dy = e.clientY - lastY;
     lastX = e.clientX;
@@ -2103,10 +2185,18 @@ function bindUmap2dNavHandlers(canvas) {
     renderUmapPoints(lastUmapPoints, lastUmapActiveIdx);
   });
 
-  const endDrag = () => {
-    if (!dragging) return;
-    dragging = false;
-    canvas.classList.remove("is-dragging");
+  const endDrag = (e) => {
+    if (!activePointers.has(e.pointerId)) return;
+    activePointers.delete(e.pointerId);
+    if (activePointers.size === 1) {
+      const remaining = Array.from(activePointers.values())[0];
+      lastX = remaining.x;
+      lastY = remaining.y;
+      prevPinchDist = 0;
+    } else if (activePointers.size === 0) {
+      prevPinchDist = 0;
+      canvas.classList.remove("is-dragging");
+    }
   };
   canvas.addEventListener("pointerup", endDrag);
   canvas.addEventListener("pointercancel", endDrag);
@@ -2501,12 +2591,16 @@ function buildConfusionTableHtml(cm, diagBg, diagColor, filterActual, filterPred
   return html;
 }
 
-function renderMistakeCards(gridEl, mistakes, otherShortLabel, pngMap = null) {
+function renderMistakeCards(gridEl, mistakes, otherShortLabel, pngMap = null, emptyMessage = null) {
   const c = cfg();
   gridEl.innerHTML = "";
+  gridEl.scrollTop = 0;
   if (mistakes.length === 0) {
-    gridEl.innerHTML =
-      '<div class="empty-note mono" style="grid-column:1/-1;">No mistakes match this filter</div>';
+    const note = document.createElement("div");
+    note.className = "empty-note mono";
+    note.style.gridColumn = "1 / -1";
+    note.textContent = emptyMessage || "No mistakes match this filter";
+    gridEl.appendChild(note);
     return;
   }
 
@@ -2541,7 +2635,7 @@ function renderMistakeCards(gridEl, mistakes, otherShortLabel, pngMap = null) {
         <span class="mistake-card__idx">#${m.index}</span>
         <span class="mistake-card__conf">${(m.conf * 100).toFixed(0)}%</span>
       </div>
-      <img loading="lazy" decoding="async" src="data:image/png;base64,${png}" alt="${c.datasetName} #${m.index}" />
+      <img width="28" height="28" src="data:image/png;base64,${png}" alt="${c.datasetName} #${m.index}" />
       <div class="mistake-card__meta">
         <div class="mistake-card__row">
           <span class="mistake-card__k mono">Pred</span>
@@ -2598,13 +2692,33 @@ function renderConfusionMatrixAndMistakes(filterActual, filterPred) {
       `Model-specific (${ds.only_baseline_wrong} base / ${ds.only_hardened_wrong} hard)`;
   }
 
+  const matchesDiffMode = (m) => {
+    if (activeDiffMode === "both") return Boolean(m.both_wrong);
+    if (activeDiffMode === "unique") return !m.both_wrong;
+    return true;
+  };
+
+  const buildDisplayCm = (rawCm, rawMistakes) => {
+    if (activeDiffMode === "all") return rawCm;
+    const cm = Array.from({ length: 10 }, (_, r) =>
+      Array.from({ length: 10 }, (__, col) => (r === col ? rawCm[r][col] : 0))
+    );
+    rawMistakes.forEach((m) => {
+      if (!matchesDiffMode(m)) return;
+      const r = m.true;
+      const col = m.pred;
+      if (r >= 0 && r < 10 && col >= 0 && col < 10 && r !== col) {
+        cm[r][col] += 1;
+      }
+    });
+    return cm;
+  };
+
   const filterList = (list) =>
     list.filter((m) => {
       if (filterActual !== null && m.true !== filterActual) return false;
       if (filterPred !== null && m.pred !== filterPred) return false;
-      if (activeDiffMode === "both" && !m.both_wrong) return false;
-      if (activeDiffMode === "unique" && m.both_wrong) return false;
-      return true;
+      return matchesDiffMode(m);
     });
 
   // Compute total errors from confusion matrix (handles both full and capped mistake lists accurately)
@@ -2619,11 +2733,15 @@ function renderConfusionMatrixAndMistakes(filterActual, filterPred) {
   };
 
   // Render Hardened / Cascade Column (Right)
+  const hardDisplayCm = buildDisplayCm(atlasData.confusion_matrix, atlasData.mistakes);
   const hardTotalErrs = countCmErrors(atlasData.confusion_matrix);
+  const hardDisplayErrs = countCmErrors(hardDisplayCm);
+  const hardErrLabel =
+    activeDiffMode === "all" ? `${hardTotalErrs} mistakes` : `${hardDisplayErrs} / ${hardTotalErrs} mistakes`;
   document.getElementById("hard-atlas-stats").textContent =
-    `Accuracy ${atlasData.test_acc.toFixed(2)}% · ECE ${atlasData.test_ece.toFixed(4)} · ${hardTotalErrs} mistakes`;
+    `Accuracy ${atlasData.test_acc.toFixed(2)}% · ECE ${atlasData.test_ece.toFixed(4)} · ${hardErrLabel}`;
   hardCmEl.innerHTML = buildConfusionTableHtml(
-    atlasData.confusion_matrix,
+    hardDisplayCm,
     "rgba(71, 168, 255, 0.14)",
     "#47a8ff",
     filterActual,
@@ -2636,15 +2754,29 @@ function renderConfusionMatrixAndMistakes(filterActual, filterPred) {
     filterActual !== null
       ? `${c.hardLegend}: actual ${getClassName(filterActual)} → pred ${getClassName(filterPred)}`
       : `Highest-confidence ${c.hardLegend.toLowerCase()} mistakes`;
-  renderMistakeCards(document.getElementById("hard-mistake-grid"), hardFiltered, "Base", mistakePngs);
+  const hardEmptyMsg =
+    filterActual !== null
+      ? `0 mistakes for ${c.hardLegend} on ${getClassName(filterActual)} → ${getClassName(filterPred)}`
+      : null;
+  renderMistakeCards(
+    document.getElementById("hard-mistake-grid"),
+    hardFiltered,
+    "Base",
+    mistakePngs,
+    hardEmptyMsg
+  );
 
   // Render Baseline Column (Left)
   if (baseData) {
+    const baseDisplayCm = buildDisplayCm(baseData.confusion_matrix, baseData.mistakes);
     const baseTotalErrs = countCmErrors(baseData.confusion_matrix);
+    const baseDisplayErrs = countCmErrors(baseDisplayCm);
+    const baseErrLabel =
+      activeDiffMode === "all" ? `${baseTotalErrs} mistakes` : `${baseDisplayErrs} / ${baseTotalErrs} mistakes`;
     document.getElementById("base-atlas-stats").textContent =
-      `Accuracy ${baseData.test_acc.toFixed(2)}% · ECE ${baseData.test_ece.toFixed(4)} · ${baseTotalErrs} mistakes`;
+      `Accuracy ${baseData.test_acc.toFixed(2)}% · ECE ${baseData.test_ece.toFixed(4)} · ${baseErrLabel}`;
     baseCmEl.innerHTML = buildConfusionTableHtml(
-      baseData.confusion_matrix,
+      baseDisplayCm,
       "rgba(217, 155, 38, 0.15)",
       "#d99b26",
       filterActual,
@@ -2656,11 +2788,16 @@ function renderConfusionMatrixAndMistakes(filterActual, filterPred) {
       filterActual !== null
         ? `Baseline: actual ${getClassName(filterActual)} → pred ${getClassName(filterPred)}`
         : "Highest-confidence baseline mistakes";
+    const baseEmptyMsg =
+      filterActual !== null
+        ? `0 mistakes for ${c.baseLegend} on ${getClassName(filterActual)} → ${getClassName(filterPred)}`
+        : null;
     renderMistakeCards(
       document.getElementById("base-mistake-grid"),
       baseFiltered,
       activeMode === "fashion" ? "Casc" : "Hard",
-      mistakePngs
+      mistakePngs,
+      baseEmptyMsg
     );
   } else {
     document.getElementById("base-atlas-stats").textContent = "Baseline atlas data not found";
@@ -2879,6 +3016,46 @@ document.querySelectorAll(".mode-switch__btn").forEach((btn) => {
     if (mode) switchMode(mode);
   });
 });
+
+// Responsive Topbar Dropdown Menu
+const topbarMenuBtn = document.getElementById("topbar-menu-btn");
+const topbarNav = document.getElementById("topbar-nav");
+
+function setTopbarMenuOpen(open) {
+  if (!topbarMenuBtn || !topbarNav) return;
+  const next = Boolean(open);
+  topbarNav.classList.toggle("is-open", next);
+  topbarMenuBtn.setAttribute("aria-expanded", String(next));
+}
+
+if (topbarMenuBtn && topbarNav) {
+  topbarMenuBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setTopbarMenuOpen(!topbarNav.classList.contains("is-open"));
+  });
+
+  topbarNav.querySelectorAll("a, button").forEach((item) => {
+    item.addEventListener("click", () => {
+      setTopbarMenuOpen(false);
+    });
+  });
+
+  document.addEventListener("click", (e) => {
+    if (
+      topbarNav.classList.contains("is-open") &&
+      !topbarNav.contains(e.target) &&
+      !topbarMenuBtn.contains(e.target)
+    ) {
+      setTopbarMenuOpen(false);
+    }
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && topbarNav.classList.contains("is-open")) {
+      setTopbarMenuOpen(false);
+    }
+  });
+}
 
 document.querySelectorAll("#fashion-stage-toggle .seg-toggle__btn").forEach((btn) => {
   btn.addEventListener("click", () => {

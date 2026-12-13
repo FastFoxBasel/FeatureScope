@@ -394,6 +394,49 @@ code {
   color: var(--text);
 }
 
+.mode-switch--topbar {
+  flex-shrink: 0;
+}
+
+.mode-switch--menu {
+  display: none;
+}
+
+.topbar__menu-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  margin-left: auto;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-deep);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.topbar__menu-btn:hover,
+.topbar__menu-btn[aria-expanded="true"] {
+  color: var(--text);
+  background-color: var(--bg-raised);
+  border-color: var(--accent-border);
+}
+
+.topbar__menu-btn .icon {
+  color: currentColor;
+}
+
 .topbar__links {
   display: flex;
   align-items: center;
@@ -412,6 +455,8 @@ code {
   font: inherit;
   font-size: 14px;
   font-weight: 400;
+  white-space: nowrap;
+  flex-shrink: 0;
   background: none;
   border: none;
   cursor: pointer;
@@ -433,6 +478,8 @@ code {
   font-size: 12px;
   line-height: 16px;
   color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .status-readout__dot {
@@ -2491,6 +2538,64 @@ body.nn-fullscreen-open {
 /* ==========================================================================
    Responsive
    ========================================================================== */
+@media (max-width: 1340px) and (min-width: 1121px) and (orientation: landscape) {
+  .topbar__inner {
+    padding: 0 18px;
+    gap: 12px;
+  }
+  .topbar__links a,
+  .topbar__btn {
+    padding: 0 8px;
+    font-size: 13px;
+  }
+  .mode-switch__btn {
+    padding: 0 9px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 1120px), (orientation: portrait) {
+  .mode-switch--topbar {
+    display: none;
+  }
+  .topbar__menu-btn {
+    display: inline-flex;
+  }
+  .topbar__links {
+    display: none;
+    position: fixed;
+    top: 56px;
+    right: 16px;
+    width: min(280px, calc(100vw - 24px));
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 10px;
+    border-radius: var(--radius-card);
+    background-color: rgba(25, 25, 27, 0.98);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+    z-index: 900;
+  }
+  .topbar__links.is-open {
+    display: flex;
+  }
+  .mode-switch--menu {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    margin-bottom: 6px;
+  }
+  .topbar__links a,
+  .topbar__btn {
+    width: 100%;
+    justify-content: flex-start;
+    height: 36px;
+    padding: 0 10px;
+  }
+}
+
 @media (max-width: 1100px) {
   .hero__grid {
     grid-template-columns: minmax(0, 1fr);
@@ -2521,11 +2626,22 @@ body.nn-fullscreen-open {
   .decomp-strip {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .topbar__links {
-    display: none;
+}
+
+@media (orientation: portrait), (max-width: 780px) {
+  .canvas-frame {
+    width: min(76%, 320px);
+    max-height: 220px;
+    margin: 0 auto;
   }
-  .mode-switch--topbar {
-    display: none;
+  .mistake-grid,
+  .tour-card__body .mistake-grid {
+    width: calc(100% - 48px);
+    margin: 0 auto;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background-color: var(--bg-deep);
   }
 }
 
@@ -2544,6 +2660,10 @@ body.nn-fullscreen-open {
   .brand {
     font-size: 14px;
     gap: 7px;
+  }
+  .topbar__links {
+    top: 52px;
+    right: 12px;
   }
   .status-readout {
     font-size: 11px;
@@ -2565,6 +2685,23 @@ body.nn-fullscreen-open {
   }
   .nn-controls-spot {
     display: none;
+  }
+}
+
+@media (max-width: 600px), (pointer: coarse) {
+  .umap-3d-btn {
+    min-width: 26px;
+    height: 26px;
+    padding: 0 7px;
+    font-size: 11px;
+  }
+  .umap-3d-hint {
+    max-width: calc(100% - 175px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 9.5px;
+    padding: 2px 6px;
   }
 }
 
@@ -2608,14 +2745,6 @@ body.nn-fullscreen-open {
     font-size: 7.5px;
     padding: 2px 0;
   }
-  .umap-3d-hint {
-    max-width: calc(100% - 108px);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 9.5px;
-    padding: 2px 6px;
-  }
 }
 
 
@@ -2636,6 +2765,7 @@ body.tour-active .page,
 body.tour-active .footer,
 body.tour-active .scroll-progress,
 body.tour-active .topbar__links,
+body.tour-active .topbar__menu-btn,
 body.tour-active .mode-switch--topbar {
   display: none !important;
 }

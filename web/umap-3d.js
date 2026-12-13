@@ -869,28 +869,57 @@
       render();
     }
 
-    // Orbit & zoom pointer handlers on glCanvas
-    let dragging = false;
+    function zoomBy(scale) {
+      stopSpin();
+      distance = clamp(distance * scale, 0.28, 6.8);
+      render();
+    }
+
+    // Orbit & zoom pointer handlers on glCanvas (supports mouse drag, wheel, and 2-finger pinch)
+    const activePointers = new Map();
     let lastX = 0;
     let lastY = 0;
+    let prevPinchDist = 0;
+
+    function getPinchDistance() {
+      const pts = Array.from(activePointers.values());
+      if (pts.length < 2) return 0;
+      const dx = pts[1].x - pts[0].x;
+      const dy = pts[1].y - pts[0].y;
+      return Math.hypot(dx, dy);
+    }
 
     if (glCanvas) {
       glCanvas.addEventListener("pointerdown", (e) => {
-        if (e.button !== 0) return;
+        if (e.pointerType === "mouse" && e.button !== 0) return;
         stopSpin();
-        dragging = true;
-        lastX = e.clientX;
-        lastY = e.clientY;
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         glCanvas.classList.add("is-dragging");
         try {
           glCanvas.setPointerCapture(e.pointerId);
         } catch (_) {
           // ignore
         }
+        if (activePointers.size === 1) {
+          lastX = e.clientX;
+          lastY = e.clientY;
+        } else if (activePointers.size >= 2) {
+          prevPinchDist = getPinchDistance();
+        }
       });
 
       glCanvas.addEventListener("pointermove", (e) => {
-        if (!dragging) return;
+        if (!activePointers.has(e.pointerId)) return;
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (activePointers.size >= 2) {
+          const dist = getPinchDistance();
+          if (prevPinchDist > 4 && dist > 4) {
+            distance = clamp(distance * (prevPinchDist / dist), 0.28, 6.8);
+            render();
+          }
+          prevPinchDist = dist;
+          return;
+        }
         const dx = e.clientX - lastX;
         const dy = e.clientY - lastY;
         lastX = e.clientX;
@@ -900,10 +929,18 @@
         render();
       });
 
-      const endDrag = () => {
-        if (!dragging) return;
-        dragging = false;
-        glCanvas.classList.remove("is-dragging");
+      const endDrag = (e) => {
+        if (!activePointers.has(e.pointerId)) return;
+        activePointers.delete(e.pointerId);
+        if (activePointers.size === 1) {
+          const remaining = Array.from(activePointers.values())[0];
+          lastX = remaining.x;
+          lastY = remaining.y;
+          prevPinchDist = 0;
+        } else if (activePointers.size === 0) {
+          prevPinchDist = 0;
+          glCanvas.classList.remove("is-dragging");
+        }
       };
       glCanvas.addEventListener("pointerup", endDrag);
       glCanvas.addEventListener("pointercancel", endDrag);
@@ -933,6 +970,8 @@
       resize,
       render,
       resetView,
+      zoomBy,
+      getCameraDistance: () => distance,
       setAutoSpin,
       isAutoSpinning: () => autoSpin,
       showMessage,
