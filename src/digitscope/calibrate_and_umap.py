@@ -103,29 +103,30 @@ def _fit_parametric_umap_pytorch(
     k_neighbors: int = 15,
     epochs: int = 220,
     batch_size: int = 256,
+    n_components: int = 2,
 ) -> ParametricUMAPHead:
     """Pure-PyTorch Parametric UMAP (Sainburg et al. 2021) using kNN fuzzy cross-entropy."""
     set_seed(seed)
     n, dim = val_embs.shape
     embs = val_embs.float()
 
-    # Exact kNN graph in 64-dim embedding space on validation set (6000x6000 is <0.3s)
+    # Exact kNN graph in embedding space on validation set (6000x6000 is <0.3s)
     dists = torch.cdist(embs, embs, p=2.0)
     dists.fill_diagonal_(float("inf"))
     knn_idx = torch.topk(dists, k=k_neighbors, largest=False).indices  # [N, K]
 
-    head = ParametricUMAPHead(embedding_dim=dim, hidden_dim=64)
-    # Initialize output near PCA 2D so UMAP islands separate cleanly & deterministically
+    head = ParametricUMAPHead(embedding_dim=dim, hidden_dim=64, out_dim=n_components)
+    # Initialize output near PCA so UMAP islands separate cleanly & deterministically
     with torch.no_grad():
         centered = embs - embs.mean(dim=0, keepdim=True)
         _, _, vh = torch.linalg.svd(centered, full_matrices=False)
-        pca_2d = centered @ vh[:2].T
-        pca_2d = pca_2d / (pca_2d.std(dim=0, keepdim=True).clamp(min=1e-4)) * 2.5
+        pca_proj = centered @ vh[:n_components].T
+        pca_proj = pca_proj / (pca_proj.std(dim=0, keepdim=True).clamp(min=1e-4)) * 2.5
 
     opt_init = torch.optim.Adam(head.parameters(), lr=5e-3)
     for _ in range(40):
         opt_init.zero_grad()
-        F.mse_loss(head(embs), pca_2d).backward()
+        F.mse_loss(head(embs), pca_proj).backward()
         opt_init.step()
 
     # UMAP fuzzy kernel parameters (standard min_dist ~ 0.18 -> a ~ 1.6, b ~ 0.9)
@@ -144,9 +145,9 @@ def _fit_parametric_umap_pytorch(
             pos_idx = knn_idx[idx, rand_k]
             neg_idx = torch.randint(0, n, (idx.numel(), 5))
 
-            z = head(embs[idx])          # [B, 2]
-            z_pos = head(embs[pos_idx])  # [B, 2]
-            z_neg = head(embs[neg_idx])  # [B, 5, 2]
+            z = head(embs[idx])          # [B, C]
+            z_pos = head(embs[pos_idx])  # [B, C]
+            z_neg = head(embs[neg_idx])  # [B, 5, C]
 
             d_pos_sq = ((z - z_pos) ** 2).sum(dim=-1).clamp(min=1e-6)
             q_pos = 1.0 / (1.0 + a_param * (d_pos_sq ** b_param))
@@ -169,29 +170,34 @@ def _fit_parametric_umap_pytorch(
 def fit_parametric_umap(
     val_embs: torch.Tensor,
     seed: int = 42,
+    n_components: int = 2,
 ) -> tuple[ParametricUMAPHead, float]:
-    """Fit 2D UMAP on validation embeddings and return ``(umap_head, r2_score)``."""
+    """Fit 2D/3D UMAP on validation embeddings and return ``(umap_head, r2_score)``."""
     try:
         import umap  # type: ignore[import-not-found]
 
         reducer = umap.UMAP(
-            n_components=2,
+            n_components=n_components,
             n_neighbors=25,
             min_dist=0.18,
             metric="euclidean",
             random_state=seed,
         )
-        target_xy = torch.from_numpy(
+        target_coords = torch.from_numpy(
             reducer.fit_transform(val_embs.numpy()).astype(np.float32)
         )
 
-        # Normalize coords to roughly [-1, 1] for crisp canvas plotting
-        mean_xy = target_xy.mean(dim=0, keepdim=True)
-        std_xy = target_xy.std(dim=0, keepdim=True).clamp(min=1e-4)
-        target_norm = (target_xy - mean_xy) / std_xy
+        # Normalize coords to roughly [-1, 1] for crisp plotting
+        mean_c = target_coords.mean(dim=0, keepdim=True)
+        std_c = target_coords.std(dim=0, keepdim=True).clamp(min=1e-4)
+        target_norm = (target_coords - mean_c) / std_c
 
         set_seed(seed)
-        head = ParametricUMAPHead(embedding_dim=val_embs.size(1), hidden_dim=64)
+        head = ParametricUMAPHead(
+            embedding_dim=val_embs.size(1),
+            hidden_dim=64,
+            out_dim=n_components,
+        )
         opt = torch.optim.Adam(head.parameters(), lr=3e-3)
         for _ in range(300):
             opt.zero_grad()
@@ -208,7 +214,7 @@ def fit_parametric_umap(
         return head, float(r2)
     except ImportError:
         print("umap-learn not installed; using pure-PyTorch Parametric UMAP (kNN fuzzy cross-entropy)...")
-        head = _fit_parametric_umap_pytorch(val_embs, seed=seed)
+        head = _fit_parametric_umap_pytorch(val_embs, seed=seed, n_components=n_components)
         return head, 1.0
 
 

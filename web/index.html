@@ -10,7 +10,7 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css?v=fs9" />
+    <link rel="stylesheet" href="./styles.css?v=fs12" />
   </head>
   <body class="intro-active">
     <!-- Paper-Tube Free-Fall Intro (idle horizontal spin -> click button to zoom & dim) -->
@@ -563,12 +563,41 @@
                 </div>
 
                 <div class="subblock" id="umap-block">
-                  <div class="subblock__label">
+                  <div class="subblock__label umap-header">
                     <span id="umap-title">10,000-digit UMAP projection</span>
-                    <span class="mono" id="umap-coords">—</span>
+                    <div class="umap-header__right">
+                      <span class="mono" id="umap-coords">—</span>
+                      <div class="seg-toggle seg-toggle--xs" id="umap-repr-toggle" role="group" aria-label="UMAP representation">
+                        <button class="seg-toggle__btn is-active" type="button" data-umap-repr="dots" aria-pressed="true">Dots</button>
+                        <button class="seg-toggle__btn" type="button" data-umap-repr="images" aria-pressed="false">Images</button>
+                      </div>
+                      <div class="seg-toggle seg-toggle--xs" id="umap-dim-toggle" role="group" aria-label="UMAP dimension">
+                        <button class="seg-toggle__btn is-active" type="button" data-umap-dim="2d" aria-pressed="true">2D</button>
+                        <button class="seg-toggle__btn" type="button" data-umap-dim="3d" aria-pressed="false">3D</button>
+                      </div>
+                    </div>
                   </div>
                   <div class="umap-wrap">
-                    <canvas id="umap-canvas" width="880" height="550"></canvas>
+                    <div id="umap-2d-stage" class="umap-2d-stage" data-lenis-prevent>
+                      <canvas id="umap-canvas" width="880" height="550"></canvas>
+                      <div class="umap-3d-controls">
+                        <span class="umap-3d-hint mono" id="umap-2d-status">2D · 10,000 pts · Drag to pan · Scroll to zoom</span>
+                        <div class="umap-3d-btns">
+                          <button class="umap-3d-btn mono" id="umap-2d-reset-btn" type="button">Reset</button>
+                        </div>
+                      </div>
+                    </div>
+                    <div id="umap-3d-stage" class="umap-3d-stage" hidden data-lenis-prevent>
+                      <canvas id="umap-gl-canvas" width="880" height="550"></canvas>
+                      <canvas id="umap-hud-canvas" width="880" height="550"></canvas>
+                      <div class="umap-3d-controls">
+                        <span class="umap-3d-hint mono" id="umap-3d-status">WebGL · 10,000 pts · Drag to orbit</span>
+                        <div class="umap-3d-btns">
+                          <button class="umap-3d-btn mono" id="umap-3d-spin-btn" type="button" aria-pressed="false">Spin</button>
+                          <button class="umap-3d-btn mono" id="umap-3d-reset-btn" type="button">Reset</button>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                   <div class="umap-legend mono" id="umap-legend"></div>
                 </div>
@@ -666,7 +695,8 @@
     <script src="./preprocess.js?v=fs1"></script>
     <script src="./xray-network.js?v=fs9"></script>
     <script src="./intro-tunnel.js?v=fs5"></script>
-    <script src="./guided-tour.js?v=fs1"></script>
-    <script src="./app.js?v=fs12"></script>
+    <script src="./umap-3d.js?v=fs3"></script>
+    <script src="./guided-tour.js?v=fs4"></script>
+    <script src="./app.js?v=fs15"></script>
   </body>
 </html>

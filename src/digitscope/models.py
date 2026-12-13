@@ -188,16 +188,16 @@ class MahalanobisOOD(nn.Module):
 
 
 class ParametricUMAPHead(nn.Module):
-    """Tiny 2-layer MLP projecting 64-dim CNN embeddings into 2D UMAP coordinates (<0.1 ms)."""
+    """Tiny 2-layer MLP projecting CNN embeddings into 2D or 3D UMAP coordinates (<0.1 ms)."""
 
-    def __init__(self, embedding_dim: int = 64, hidden_dim: int = 64) -> None:
+    def __init__(self, embedding_dim: int = 64, hidden_dim: int = 64, out_dim: int = 2) -> None:
         super().__init__()
         self.net = nn.Sequential(
             nn.Linear(embedding_dim, hidden_dim),
             nn.ReLU(),
             nn.Linear(hidden_dim, hidden_dim),
             nn.ReLU(),
-            nn.Linear(hidden_dim, 2),
+            nn.Linear(hidden_dim, out_dim),
         )
 
     def forward(self, embeddings: torch.Tensor) -> torch.Tensor:

@@ -1959,6 +1959,29 @@ body.nn-fullscreen-open {
   display: block;
 }
 
+.umap-header {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.umap-header__right {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.seg-toggle--xs {
+  padding: 2px;
+}
+
+.seg-toggle--xs .seg-toggle__btn {
+  height: 20px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
 .umap-wrap {
   position: relative;
   width: 100%;
@@ -1969,10 +1992,112 @@ body.nn-fullscreen-open {
   background-color: var(--bg-deep);
 }
 
+.umap-2d-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.umap-2d-stage[hidden] {
+  display: none;
+}
+
 #umap-canvas {
   width: 100%;
   height: 100%;
   display: block;
+  cursor: grab;
+  touch-action: none;
+}
+
+#umap-canvas.is-dragging {
+  cursor: grabbing;
+}
+
+#umap-canvas[hidden],
+.umap-3d-stage[hidden] {
+  display: none;
+}
+
+.umap-3d-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+#umap-gl-canvas,
+#umap-hud-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#umap-gl-canvas {
+  cursor: grab;
+  touch-action: none;
+}
+
+#umap-gl-canvas.is-dragging {
+  cursor: grabbing;
+}
+
+#umap-hud-canvas {
+  pointer-events: none;
+}
+
+.umap-3d-controls {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.umap-3d-hint {
+  padding: 3px 8px;
+  border-radius: var(--radius-tag);
+  border: 1px solid var(--border-strong);
+  background-color: rgba(15, 15, 16, 0.82);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 14px;
+}
+
+.umap-3d-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: auto;
+}
+
+.umap-3d-btn {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-tag);
+  border: 1px solid var(--border-strong);
+  background-color: rgba(20, 20, 21, 0.88);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.umap-3d-btn:hover {
+  color: var(--text);
+  border-color: var(--text-muted);
+}
+
+.umap-3d-btn.is-active {
+  color: var(--text);
+  border-color: var(--accent-border);
+  background-color: var(--bg-raised);
 }
 
 .umap-legend {

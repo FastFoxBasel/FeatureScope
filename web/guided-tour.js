@@ -239,7 +239,7 @@
       },
       7: {
         title: isFashion ? "10,000-garment UMAP projection" : "10,000-digit UMAP projection",
-        desc: "See where your active drawing lands inside the 10,000-sample embedding space alongside correct clusters and test mistakes.",
+        desc: "Pan and zoom in 2D, switch to 3D to orbit the embedding space, or toggle Dots / Images to inspect 20 representative samples per class.",
       },
       8: {
         title: "Dual 10×10 error atlas",
@@ -283,6 +283,8 @@
         : "Draw or pick a preset · Next auto-loads a sample";
     } else if (currentStep === 6) {
       footHintEl.textContent = "Click any neuron or press Full screen";
+    } else if (currentStep === 7) {
+      footHintEl.textContent = "Toggle Dots / Images & 2D / 3D · Drag & scroll to navigate";
     } else if (currentStep === 8) {
       footHintEl.textContent = "Click any matrix cell to filter mistakes";
     } else {
@@ -768,7 +770,11 @@
     distortMirrorCanvas = null;
     decompSpotlightCanvas = null;
 
+    const wasStep7 = currentStep === 7;
     restoreAllNodes();
+    if (wasStep7 && clamped !== 7 && studio) {
+      requestAnimationFrame(() => studio.renderUmap());
+    }
     currentStep = clamped;
     renderProgressAndHeader();
     buildStepBody(currentStep);
@@ -822,7 +828,11 @@
 
     distortMirrorCanvas = null;
     decompSpotlightCanvas = null;
+    const wasStep7 = currentStep === 7;
     restoreAllNodes();
+    if (wasStep7 && studio) {
+      requestAnimationFrame(() => studio.renderUmap());
+    }
 
     if (shellEl) shellEl.hidden = true;
     document.body.classList.remove("tour-active");
