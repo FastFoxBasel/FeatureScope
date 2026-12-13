@@ -882,8 +882,19 @@
       await studio.exitNnFullscreen();
     }
 
+    const previousStep = currentStep;
+    showPhaseInterstitial(clamped, {
+      onReveal: () => {
+        if (!active || currentStep !== previousStep) return;
+
+        revealStep(clamped);
+      },
+    });
+  }
+
+  function revealStep(step) {
     clearStepTimers();
-    if (currentStep === 6 && clamped !== 6 && studio) {
+    if (currentStep === 6 && step !== 6 && studio) {
       studio.clearNeuronSelection();
     }
 
@@ -901,10 +912,10 @@
 
     const wasStep7 = currentStep === 7;
     restoreAllNodes();
-    if (wasStep7 && clamped !== 7 && studio) {
+    if (wasStep7 && step !== 7 && studio) {
       requestAnimationFrame(() => studio.renderUmap());
     }
-    currentStep = clamped;
+    currentStep = step;
     renderProgressAndHeader();
     buildStepBody(currentStep, { deferAutoStart: true });
     if (studio && studio.setLenisEnabled) studio.setLenisEnabled(true);
@@ -915,14 +926,8 @@
       studio.scheduleInference(true);
     }
 
-    const revealedStep = currentStep;
-    showPhaseInterstitial(revealedStep, {
-      onReveal: () => {
-        if (!active || currentStep !== revealedStep) return;
-        if (revealedStep === 5) startDecompAuto();
-        else if (revealedStep === 6) startTraceAuto();
-      },
-    });
+    if (currentStep === 5) startDecompAuto();
+    else if (currentStep === 6) startTraceAuto();
   }
 
   // ---------------------------------------------------------------------------
