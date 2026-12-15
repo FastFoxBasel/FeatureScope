@@ -144,7 +144,7 @@ test("the next phase stays hidden until its interstitial has been read", async (
   document.getElementById("tour-next-btn").dispatch("click");
 
   assert.equal(document.getElementById("tour-step-pill").textContent, "01 / 08");
-  assert.equal(document.getElementById("tour-body").children[0].className, "tour-stack");
+  assert.equal(document.getElementById("tour-body").children[0].className, "tour-ds-grid");
   assert.equal(
     document.getElementById("tour-interstitial-title").textContent,
     "Draw or load a digit"

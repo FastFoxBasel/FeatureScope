@@ -31,6 +31,117 @@
   // Step 3 (Distortion preview) mirror canvas
   let distortMirrorCanvas = null;
 
+  // Step 1: Dataset comparison & class-examples cache
+  const DATASET_CARDS = {
+    digits: {
+      title: "Digits · MNIST",
+      meta: "10 classes (0–9) · 28×28 handwritten digits · BaselineCNN vs. HardenedCNN",
+      jsonUrl: "./assets/mnist_samples.json?v=fs3",
+      imgUrl: "./assets/mnist_samples.png?v=fs3",
+      labels: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+      fullLabels: [
+        "Digit 0",
+        "Digit 1",
+        "Digit 2",
+        "Digit 3",
+        "Digit 4",
+        "Digit 5",
+        "Digit 6",
+        "Digit 7",
+        "Digit 8",
+        "Digit 9",
+      ],
+    },
+    fashion: {
+      title: "Fashion · Apparel",
+      meta: "10 classes · 28×28 apparel silhouettes · BaseLineFashionCNN vs. Hardened Fashion Cascade",
+      jsonUrl: "./assets/fashion_samples.json?v=fs3",
+      imgUrl: "./assets/fashion_samples.png?v=fs3",
+      labels: ["T-shirt", "Trouser", "Pullover", "Dress", "Coat", "Sandal", "Shirt", "Sneaker", "Bag", "Boot"],
+      fullLabels: [
+        "T-shirt/top",
+        "Trouser",
+        "Pullover",
+        "Dress",
+        "Coat",
+        "Sandal",
+        "Shirt",
+        "Sneaker",
+        "Bag",
+        "Ankle boot",
+      ],
+    },
+  };
+  const datasetPreviewCache = { digits: null, fashion: null };
+  const datasetPreviewPromises = { digits: null, fashion: null };
+  const datasetSampleOffset = { digits: 0, fashion: 0 };
+
+  function loadDatasetPreview(mode) {
+    if (datasetPreviewCache[mode]) return Promise.resolve(datasetPreviewCache[mode]);
+    if (datasetPreviewPromises[mode]) return datasetPreviewPromises[mode];
+    const cfg = DATASET_CARDS[mode];
+    if (!cfg || typeof fetch !== "function" || typeof Image !== "function") {
+      return Promise.resolve(null);
+    }
+
+    datasetPreviewPromises[mode] = Promise.all([
+      fetch(cfg.jsonUrl).then((r) => (r.ok ? r.json() : [])),
+      new Promise((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = cfg.imgUrl;
+      }),
+    ])
+      .then(([items, img]) => {
+        const byClass = Array.from({ length: 10 }, () => []);
+        if (Array.isArray(items)) {
+          items.forEach((item, slotIdx) => {
+            const lbl = Number(item && item.label);
+            if (lbl >= 0 && lbl < 10) byClass[lbl].push(slotIdx);
+          });
+        }
+        const entry = { img, byClass };
+        datasetPreviewCache[mode] = entry;
+        return entry;
+      })
+      .catch(() => null);
+
+    return datasetPreviewPromises[mode];
+  }
+
+  function drawDatasetPreviewCanvases(mode, container) {
+    const data = datasetPreviewCache[mode];
+    if (!data || !data.img || !container) return;
+    const offset = datasetSampleOffset[mode] || 0;
+    container.querySelectorAll("canvas[data-ds-class]").forEach((canvas) => {
+      const cls = Number(canvas.dataset.dsClass);
+      const slots = data.byClass[cls];
+      if (!slots || slots.length === 0) return;
+      const slot = slots[offset % slots.length];
+      const sx = (slot % 8) * 28;
+      const sy = Math.floor(slot / 8) * 28;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, 28, 28);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(data.img, sx, sy, 28, 28, 0, 0, 28, 28);
+    });
+  }
+
+  function syncDatasetCardsSelection() {
+    if (!bodyEl) return;
+    const activeMode = studio ? studio.getState().activeMode : "digits";
+    bodyEl.querySelectorAll(".tour-ds-card[data-dataset-choice]").forEach((card) => {
+      const isSel = card.dataset.datasetChoice === activeMode;
+      card.classList.toggle("is-selected", isSel);
+      card.setAttribute("aria-checked", String(isSel));
+      const badge = card.querySelector(".tour-ds-badge");
+      if (badge) badge.textContent = isSel ? "Selected" : "Select";
+    });
+  }
+
   // Cached DOM refs
   let shellEl = null;
   let cardEl = null;
@@ -223,10 +334,8 @@
 
     const metas = {
       1: {
-        title: "Choose a dataset & meet the canvas",
-        desc: isFashion
-          ? "You're in Fashion · Apparel mode. Sketch a garment silhouette or switch to Digits · MNIST anytime—both run locally in WebAssembly."
-          : "You're in Digits · MNIST mode. Draw a digit or switch to Fashion · Apparel anytime—both run locally in WebAssembly.",
+        title: "Choose your dataset",
+        desc: "Compare all 10 classes in Digits · MNIST and Fashion · Apparel below, then pick which dataset you want to explore. Both run locally in WebAssembly.",
       },
       2: {
         title: isFashion ? "Sketch a garment or sample Fashion-MNIST" : "Draw a digit or load a preset",
@@ -271,7 +380,7 @@
     const items = {
       1: {
         title: "Choose your dataset",
-        sub: "Start with handwritten Digits or Fashion garments — both run live in your browser.",
+        sub: "Compare handwritten Digits (MNIST) and Fashion garments (Fashion-MNIST) — both run live in your browser.",
       },
       2: {
         title: isFashion ? "Sketch or sample a garment" : "Draw or load a digit",
@@ -396,7 +505,11 @@
     prevBtn.disabled = currentStep <= 1;
     nextBtn.textContent = currentStep >= TOTAL_STEPS ? "Open full studio" : "Next";
 
-    if (currentStep === 2) {
+    if (currentStep === 1) {
+      footHintEl.textContent = isFashion
+        ? "Selected: Fashion · Apparel · Press Next to sketch"
+        : "Selected: Digits · MNIST · Press Next to draw";
+    } else if (currentStep === 2) {
       footHintEl.textContent = st.hasInk
         ? `Ready · ${st.segmentedCount} ${st.segmentedCount === 1 ? st.cfg.itemSingular : st.cfg.itemPlural} framed`
         : "Draw or pick a preset · Next auto-loads a sample";
@@ -630,13 +743,97 @@
     bodyEl.innerHTML = "";
 
     if (step === 1) {
-      const wrap = document.createElement("div");
-      wrap.className = "tour-stack";
-      mountNode("studio-mode-bar", wrap);
-      mountNode("canvas-panel-head", wrap);
-      mountNode("canvas-frame", wrap);
-      mountNode("canvas-brush-controls", wrap);
-      bodyEl.appendChild(wrap);
+      const grid = document.createElement("div");
+      grid.className = "tour-ds-grid";
+      grid.setAttribute("role", "radiogroup");
+      grid.setAttribute("aria-label", "Choose dataset");
+
+      ["digits", "fashion"].forEach((mode) => {
+        const cfg = DATASET_CARDS[mode];
+        const card = document.createElement("div");
+        card.className = "tour-ds-card";
+        card.setAttribute("role", "radio");
+        card.setAttribute("tabindex", "0");
+        card.dataset.datasetChoice = mode;
+
+        const head = document.createElement("div");
+        head.className = "tour-ds-card__head";
+
+        const titleElCard = document.createElement("h3");
+        titleElCard.className = "tour-ds-card__title";
+        titleElCard.textContent = cfg.title;
+
+        const headActions = document.createElement("div");
+        headActions.className = "tour-ds-card__actions";
+
+        const shuffleBtn = document.createElement("button");
+        shuffleBtn.type = "button";
+        shuffleBtn.className = "tour-ds-shuffle mono";
+        shuffleBtn.textContent = "New examples";
+        shuffleBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          datasetSampleOffset[mode] = (datasetSampleOffset[mode] || 0) + 1;
+          drawDatasetPreviewCanvases(mode, samplesGrid);
+        });
+
+        const badge = document.createElement("span");
+        badge.className = "tour-ds-badge mono";
+        badge.textContent = "Select";
+
+        headActions.append(shuffleBtn, badge);
+        head.append(titleElCard, headActions);
+
+        const metaEl = document.createElement("p");
+        metaEl.className = "tour-ds-meta mono";
+        metaEl.textContent = cfg.meta;
+
+        const samplesGrid = document.createElement("div");
+        samplesGrid.className = "tour-ds-samples";
+
+        for (let c = 0; c < 10; c++) {
+          const tile = document.createElement("div");
+          tile.className = "tour-ds-tile";
+          tile.title = cfg.fullLabels[c];
+
+          const cvs = document.createElement("canvas");
+          cvs.width = 28;
+          cvs.height = 28;
+          cvs.dataset.dsClass = String(c);
+
+          const lbl = document.createElement("span");
+          lbl.className = "tour-ds-tile__lbl mono";
+          lbl.textContent = cfg.labels[c];
+
+          tile.append(cvs, lbl);
+          samplesGrid.appendChild(tile);
+        }
+
+        const selectDataset = () => {
+          if (studio) studio.switchMode(mode);
+          syncDatasetCardsSelection();
+        };
+
+        card.addEventListener("click", selectDataset);
+        card.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            e.stopPropagation();
+            selectDataset();
+          }
+        });
+
+        card.append(head, metaEl, samplesGrid);
+        grid.appendChild(card);
+
+        loadDatasetPreview(mode).then((loaded) => {
+          if (loaded && active && currentStep === 1) {
+            drawDatasetPreviewCanvases(mode, samplesGrid);
+          }
+        });
+      });
+
+      bodyEl.appendChild(grid);
+      syncDatasetCardsSelection();
       return;
     }
 
@@ -1098,6 +1295,7 @@
     window.addEventListener("featurescope:modechange", () => {
       if (!active) return;
       renderProgressAndHeader();
+      if (currentStep === 1) syncDatasetCardsSelection();
       if (currentStep === 5) applyDecompStage(decompStage);
       if (currentStep === 6) {
         traceLayer = 0;
