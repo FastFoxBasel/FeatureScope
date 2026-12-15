@@ -243,12 +243,12 @@ const MODE_CONFIGS = {
       meta: "6 layers · 14 ONNX outputs",
       canvasTitle: "Multi-digit canvas",
       canvasHint: "Hold left-click to draw · Hold right-click to erase",
-      presetsLabel: "Challenge presets",
+      presetsLabel: "Digit samples & presets",
       decodedBaseLbl: "Baseline sequence",
       decodedHardLbl: "Hardened sequence",
       probTitle: "Class probabilities (0–9)",
       xraySub:
-        "Trace how each segmented digit decomposes into edge, curve, and loop activations across all six HardenedCNN layers. Focus the X-ray; arrows/WASD move up/down within a layer and left/right to the strongest activation.",
+        "Trace how each segmented digit decomposes into edge, curve, and loop activations across all six HardenedCNN layers. Select any neuron and scroll the vertical focus bar to move up or down through neurons and inspect their details.",
       emptyStripHtml:
         'Draw digits or choose <code>2026</code> to compare every digit pipeline',
       decomp: [
@@ -324,7 +324,7 @@ const MODE_CONFIGS = {
       decodedHardLbl: "Cascade prediction",
       probTitle: "Garment probabilities (10 classes)",
       xraySub:
-        "Inspect all 490 neurons across Block1–FC1–Output of the Base Large CNN, or toggle to the Weighted Specialist triggered on T-shirt/top, Coat, and Shirt. Focus the X-ray; arrows/WASD move up/down within a layer and left/right to the strongest activation.",
+        "Inspect all 490 neurons across Block1–FC1–Output of the Base Large CNN, or toggle to the Weighted Specialist triggered on T-shirt/top, Coat, and Shirt. Select any neuron and scroll the vertical focus bar to move up or down through neurons and inspect their details.",
       emptyStripHtml:
         'Sample a real Fashion-MNIST garment or choose <code>Outfit (3 items)</code> to trace every pipeline',
       decomp: [
@@ -354,6 +354,7 @@ function createModeState() {
     baseSession: null,
     hardSession: null,
     atlasData: null,
+    atlasPromise: null,
     neuronAtlas: null,
     neuronSpritesImg: null,
     umapStaticCanvas: null,
@@ -612,6 +613,42 @@ function updateStatusIndicator() {
   }
 }
 
+async function ensureAtlasLoaded(mode = activeMode) {
+  const st = modeStore[mode];
+  const c = MODE_CONFIGS[mode];
+  if (!st || !c || !c.urls.atlas) return null;
+  if (st.atlasData) return st.atlasData;
+  if (st.atlasPromise) return st.atlasPromise;
+
+  st.atlasPromise = (async () => {
+    try {
+      const atlasRes = await fetch(c.urls.atlas);
+      if (!atlasRes.ok) throw new Error(`HTTP ${atlasRes.status}`);
+      st.atlasData = await atlasRes.json();
+      if (activeMode === mode) {
+        syncHeroMetricsForMode();
+        buildUmapLegend();
+        refreshProbRowLabels();
+        prerenderUmapAtlas(mode);
+        if (umapViewMode === "3d") {
+          syncUmap3dDataset(mode);
+        }
+        renderUmapPoints(lastUmapPoints, lastUmapActiveIdx);
+        renderConfusionMatrixAndMistakes(null, null);
+      }
+      window.dispatchEvent(new CustomEvent("featurescope:atlasready", { detail: { mode } }));
+      return st.atlasData;
+    } catch (err) {
+      console.error(`Failed to load ${c.urls.atlas}:`, err);
+      return null;
+    } finally {
+      st.atlasPromise = null;
+    }
+  })();
+
+  return st.atlasPromise;
+}
+
 async function ensureModeLoaded(mode) {
   const st = modeStore[mode];
   if (st.loaded) return st;
@@ -633,6 +670,10 @@ async function ensureModeLoaded(mode) {
   st.loadingPromise = (async () => {
     if (activeMode === mode) updateStatusIndicator();
 
+    // Start 2D & 3D UMAP atlases immediately in parallel so 3D embedding is always ready without waiting for ONNX or drawing
+    const atlasTask = ensureAtlasLoaded(mode);
+    ensureUmap3dLoaded(mode);
+
     try {
       st.baseSession = await ort.InferenceSession.create(c.urls.baseline, {
         executionProviders: ["wasm"],
@@ -652,26 +693,7 @@ async function ensureModeLoaded(mode) {
       console.error(`Failed to load ${c.urls.hardened}:`, err);
     }
 
-    try {
-      const atlasRes = await fetch(c.urls.atlas);
-      if (atlasRes.ok) {
-        st.atlasData = await atlasRes.json();
-        if (activeMode === mode) {
-          syncHeroMetricsForMode();
-          buildUmapLegend();
-          refreshProbRowLabels();
-          prerenderUmapAtlas(mode);
-          if (umapViewMode === "3d") {
-            syncUmap3dDataset(mode);
-          }
-          renderUmapPoints([], 0);
-          renderConfusionMatrixAndMistakes(null, null);
-        }
-        window.dispatchEvent(new CustomEvent("featurescope:atlasready", { detail: { mode } }));
-      }
-    } catch (err) {
-      console.error(`Failed to load ${c.urls.atlas}:`, err);
-    }
+    await atlasTask;
 
     // Load mechanistic neuron atlas + sprite sheet (non-blocking for inference)
     try {
@@ -1377,12 +1399,13 @@ function updateActiveItemViews(batch, runOccNow = false) {
     pushNetworkGraphState(batch);
   }
 
-  // Multi-item UMAP radar pins + active halo
+  // Multi-item UMAP radar pins + active halo (plus 28x28 thumbnail for Images view)
   if (batch.umapXYAll) {
     const embDim = batch.embeddingAll && N > 0 ? Math.floor(batch.embeddingAll.length / N) : 0;
     const points = [];
     for (let i = 0; i < N; i++) {
       const pArr = batch.hardProbsAll[i];
+      const img01 = batch.processed && batch.processed[i] ? batch.processed[i].img01 : null;
       points.push({
         x: batch.umapXYAll[i * 2],
         y: batch.umapXYAll[i * 2 + 1],
@@ -1390,6 +1413,7 @@ function updateActiveItemViews(batch, runOccNow = false) {
           embDim > 0 && batch.embeddingAll
             ? batch.embeddingAll.subarray(i * embDim, (i + 1) * embDim)
             : null,
+        thumbCanvas: createThumbCanvasFromImg01(img01),
         label: getClassName(argmax(pArr)),
         idx: i,
       });
@@ -1711,6 +1735,8 @@ let umapViewMode = "2d"; // "2d" | "3d"
 let umapDisplayMode = "dots"; // "dots" | "images"
 const umap2dCam = { zoom: 1.0, panX: 0.0, panY: 0.0 };
 let umap3dViewer = null;
+let umap3dSyncedMode = null;
+let umap3dSyncingMode = null;
 let umapResizeObserved = false;
 let umapResizeTimer = null;
 
@@ -1798,6 +1824,26 @@ async function ensureUmapSpritesLoaded(mode = activeMode) {
   return st.umapSpritesPromise;
 }
 
+function createThumbCanvasFromImg01(img01) {
+  if (!img01 || img01.length < 784) return null;
+  const c = document.createElement("canvas");
+  c.width = 28;
+  c.height = 28;
+  const ctx = c.getContext("2d");
+  const id = ctx.createImageData(28, 28);
+  const d = id.data;
+  for (let p = 0; p < 784; p++) {
+    const v = Math.max(0, Math.min(255, Math.round(img01[p] * 255)));
+    const o = p * 4;
+    d[o] = v;
+    d[o + 1] = v;
+    d[o + 2] = v;
+    d[o + 3] = 255;
+  }
+  ctx.putImageData(id, 0, 0);
+  return c;
+}
+
 function projectLivePoints3d(points, mode = activeMode) {
   if (!points || points.length === 0) return [];
   const st = modeStore[mode];
@@ -1828,34 +1874,50 @@ function updateUmapCoordsLabel(points, activeIdx) {
 async function syncUmap3dDataset(mode = activeMode) {
   const viewer = initUmap3dViewer();
   if (!viewer) return;
-  const st = modeStore[mode];
-  if (!st.umap3dData) {
-    viewer.showMessage("Loading 3D embedding…");
-  }
-  const umap3dData = await ensureUmap3dLoaded(mode);
-  if (activeMode !== mode) return;
-  if (!umap3dData || !st.atlasData) {
-    viewer.showMessage(st.atlasData ? "3D embedding unavailable" : "Loading 10k atlas…");
-    return;
-  }
-  viewer.setDataset({ mode, atlasData: st.atlasData, umap3dData });
-  if (umapDisplayMode === "images") {
-    const sprites = await ensureUmapSpritesLoaded(mode);
-    if (activeMode === mode && sprites) {
-      viewer.setSpriteData(sprites);
+  if (umap3dSyncingMode === mode) return;
+  umap3dSyncingMode = mode;
+  try {
+    const st = modeStore[mode];
+    if (!st.umap3dData || !st.atlasData) {
+      umap3dSyncedMode = null;
+      viewer.showMessage("Loading 3D embedding…");
     }
-  } else if (st.umapSpritesMeta && st.umapSpritesImg) {
-    viewer.setSpriteData({ meta: st.umapSpritesMeta, image: st.umapSpritesImg });
+    const [atlasData, umap3dData] = await Promise.all([
+      ensureAtlasLoaded(mode),
+      ensureUmap3dLoaded(mode),
+    ]);
+    if (activeMode !== mode) return;
+    if (!umap3dData || !atlasData) {
+      umap3dSyncedMode = null;
+      viewer.showMessage("3D embedding unavailable");
+      return;
+    }
+    viewer.setDataset({ mode, atlasData, umap3dData });
+    umap3dSyncedMode = mode;
+    if (umapDisplayMode === "images") {
+      const sprites = await ensureUmapSpritesLoaded(mode);
+      if (activeMode === mode && sprites) {
+        viewer.setSpriteData(sprites);
+      }
+    } else if (st.umapSpritesMeta && st.umapSpritesImg) {
+      viewer.setSpriteData({ meta: st.umapSpritesMeta, image: st.umapSpritesImg });
+    }
+    lastUmapPoints = projectLivePoints3d(lastUmapPoints, mode);
+    const live3d = lastUmapPoints.map((pt) => ({
+      ...pt,
+      x: typeof pt.x3 === "number" ? pt.x3 : pt.x,
+      y: typeof pt.y3 === "number" ? pt.y3 : pt.y,
+      z: typeof pt.z3 === "number" ? pt.z3 : undefined,
+    }));
+    viewer.setLivePoints(live3d, lastUmapActiveIdx);
+    viewer.resize();
+    requestAnimationFrame(() => {
+      if (umapViewMode === "3d" && umap3dViewer) umap3dViewer.resize();
+    });
+    updateUmapCoordsLabel(lastUmapPoints, lastUmapActiveIdx);
+  } finally {
+    if (umap3dSyncingMode === mode) umap3dSyncingMode = null;
   }
-  lastUmapPoints = projectLivePoints3d(lastUmapPoints, mode);
-  const live3d = lastUmapPoints.map((pt) => ({
-    ...pt,
-    x: typeof pt.x3 === "number" ? pt.x3 : pt.x,
-    y: typeof pt.y3 === "number" ? pt.y3 : pt.y,
-    z: typeof pt.z3 === "number" ? pt.z3 : undefined,
-  }));
-  viewer.setLivePoints(live3d, lastUmapActiveIdx);
-  updateUmapCoordsLabel(lastUmapPoints, lastUmapActiveIdx);
 }
 
 function updateUmap2dStatus() {
@@ -2004,6 +2066,111 @@ document.getElementById("umap-3d-reset-btn")?.addEventListener("click", () => {
   const viewer = initUmap3dViewer();
   if (viewer) viewer.resetView();
 });
+
+// UMAP projection full screen toggle (native Fullscreen API + CSS viewport fallback)
+const EXPAND_UMAP_ICON_HTML = `<svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg><span>Full screen</span>`;
+const COLLAPSE_UMAP_ICON_HTML = `<svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg><span>Exit</span>`;
+
+const umapBlockEl = document.getElementById("umap-block");
+const umapFullscreenBtn = document.getElementById("umap-fullscreen-btn");
+let isUmapFullscreenFn = () => false;
+let exitUmapFullscreenFn = async () => {};
+
+if (umapBlockEl && umapFullscreenBtn) {
+  let cssFallbackUmapFullscreen = false;
+
+  const getFsEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+  const isUmapFullscreen = () => getFsEl() === umapBlockEl || cssFallbackUmapFullscreen;
+  isUmapFullscreenFn = isUmapFullscreen;
+
+  const refreshUmapAfterResize = () => {
+    if (umapViewMode === "3d") {
+      if (umap3dViewer) umap3dViewer.resize();
+    } else {
+      renderUmapPoints(lastUmapPoints, lastUmapActiveIdx);
+    }
+  };
+
+  const syncUmapFullscreenState = () => {
+    const active = isUmapFullscreen();
+    umapBlockEl.classList.toggle("is-fullscreen", cssFallbackUmapFullscreen);
+    document.body.classList.toggle("umap-fullscreen-open", active);
+    umapFullscreenBtn.classList.toggle("is-active", active);
+    umapFullscreenBtn.innerHTML = active ? COLLAPSE_UMAP_ICON_HTML : EXPAND_UMAP_ICON_HTML;
+    umapFullscreenBtn.setAttribute("aria-pressed", String(active));
+    umapFullscreenBtn.setAttribute(
+      "aria-label",
+      active ? "Exit full screen UMAP projection" : "Open full screen UMAP projection"
+    );
+
+    if (lenisInstance) {
+      if (active) {
+        lenisInstance.stop();
+      } else if (!document.body.classList.contains("intro-active") && !isNnFullscreenFn()) {
+        lenisInstance.start();
+        lenisInstance.resize();
+      }
+    }
+
+    refreshUmapAfterResize();
+    requestAnimationFrame(() => {
+      refreshUmapAfterResize();
+      requestAnimationFrame(refreshUmapAfterResize);
+    });
+  };
+
+  const enterUmapFullscreen = async () => {
+    const reqFs = umapBlockEl.requestFullscreen || umapBlockEl.webkitRequestFullscreen;
+    if (!document.body.classList.contains("tour-active") && typeof reqFs === "function") {
+      try {
+        await reqFs.call(umapBlockEl);
+        cssFallbackUmapFullscreen = false;
+        syncUmapFullscreenState();
+        return;
+      } catch {
+        // Fallback to CSS fixed full-viewport mode when native fullscreen is blocked (e.g. iOS Safari)
+      }
+    }
+    cssFallbackUmapFullscreen = true;
+    syncUmapFullscreenState();
+  };
+
+  const exitUmapFullscreen = async () => {
+    const exitFs = document.exitFullscreen || document.webkitExitFullscreen;
+    if (getFsEl() === umapBlockEl && typeof exitFs === "function") {
+      try {
+        await exitFs.call(document);
+      } catch {
+        // Handled below
+      }
+    }
+    cssFallbackUmapFullscreen = false;
+    syncUmapFullscreenState();
+  };
+  exitUmapFullscreenFn = exitUmapFullscreen;
+
+  umapFullscreenBtn.addEventListener("click", () => {
+    if (isUmapFullscreen()) {
+      exitUmapFullscreen();
+    } else {
+      enterUmapFullscreen();
+    }
+  });
+
+  const onFsChange = () => {
+    if (getFsEl() !== umapBlockEl && cssFallbackUmapFullscreen) return;
+    syncUmapFullscreenState();
+  };
+  document.addEventListener("fullscreenchange", onFsChange);
+  document.addEventListener("webkitfullscreenchange", onFsChange);
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && cssFallbackUmapFullscreen) {
+      e.preventDefault();
+      exitUmapFullscreen();
+    }
+  });
+}
 
 function getUmapMetrics(canvas) {
   const rect = canvas.getBoundingClientRect();
@@ -2366,6 +2533,10 @@ function renderUmapPoints(points, activeIdx) {
   if (umapViewMode === "3d") {
     const viewer = initUmap3dViewer();
     if (viewer) {
+      if (umap3dSyncedMode !== activeMode) {
+        syncUmap3dDataset(activeMode);
+        return;
+      }
       lastUmapPoints = projectLivePoints3d(lastUmapPoints, activeMode);
       const live3d = lastUmapPoints.map((pt) => ({
         ...pt,
@@ -2520,8 +2691,52 @@ function renderUmapPoints(points, activeIdx) {
     .map((m, i) => ({ m, i }))
     .sort((a, b) => (a.i === activeIdx ? 1 : b.i === activeIdx ? -1 : a.i - b.i));
 
+  const bgTileSz = Math.max(12, Math.min(34, 10 + Math.sqrt(umap2dCam.zoom) * 6));
+
   drawOrder.forEach(({ m, i }) => {
     const isAct = i === activeIdx;
+
+    if (umapDisplayMode === "images" && m.thumbCanvas) {
+      const sz = isAct
+        ? Math.max(24, Math.min(54, Math.round(bgTileSz * 1.65)))
+        : Math.max(18, Math.min(42, Math.round(bgTileSz * 1.25)));
+      const half = sz * 0.5;
+      const dx = m.cx - half;
+      const dy = m.cy - half;
+
+      ctx.fillStyle = isAct ? "rgba(71, 168, 255, 0.34)" : "rgba(71, 168, 255, 0.2)";
+      ctx.fillRect(dx - 3, dy - 3, sz + 6, sz + 6);
+
+      ctx.fillStyle = "#0b0b0c";
+      ctx.fillRect(dx, dy, sz, sz);
+      ctx.drawImage(m.thumbCanvas, 0, 0, 28, 28, dx, dy, sz, sz);
+
+      ctx.strokeStyle = "#47a8ff";
+      ctx.lineWidth = isAct ? 2.2 : 1.5;
+      ctx.strokeRect(dx - 0.5, dy - 0.5, sz + 1, sz + 1);
+      if (isAct) {
+        ctx.strokeStyle = "#ededed";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(dx - 2, dy - 2, sz + 4, sz + 4);
+      }
+
+      const tag = `#${i + 1}:${m.label}`;
+      ctx.font = `${isAct ? "600" : "500"} ${isAct ? 10 : 9}px "IBM Plex Mono", monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const tw = Math.ceil(ctx.measureText(tag).width) + 8;
+      const th = isAct ? 14 : 13;
+      const ly = Math.max(th * 0.5 + 2, dy - th * 0.5 - 5);
+      ctx.fillStyle = "rgba(15, 15, 16, 0.9)";
+      ctx.fillRect(m.cx - tw * 0.5, ly - th * 0.5, tw, th);
+      ctx.strokeStyle = isAct ? "rgba(71, 168, 255, 0.85)" : "rgba(237, 237, 237, 0.45)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(m.cx - tw * 0.5 + 0.5, ly - th * 0.5 + 0.5, tw - 1, th - 1);
+      ctx.fillStyle = isAct ? "#ededed" : "#b8b8be";
+      ctx.fillText(tag, m.cx, ly + 0.5);
+      return;
+    }
+
     const r = isAct ? 11 : 6;
 
     ctx.beginPath();
@@ -2907,7 +3122,7 @@ function syncStaticModeCopy() {
   document.getElementById("prob-legend-hard").textContent = c.hardLegend;
 
   // X-ray panel labels & Fashion specialist toggle + explainers
-  document.getElementById("xray-panel-sub").textContent = c.lab.xraySub;
+  document.getElementById("xray-panel-sub").innerHTML = c.lab.xraySub;
   if (fashionStageControlsEl) fashionStageControlsEl.hidden = !isFashion;
   const cascadeExplainerEl = document.getElementById("fashion-cascade-explainer");
   if (cascadeExplainerEl) cascadeExplainerEl.hidden = !isFashion;
@@ -2981,6 +3196,7 @@ async function switchMode(nextMode) {
   }
 
   syncStaticModeCopy();
+  umap3dSyncedMode = null;
   umap2dCam.zoom = 1.0;
   umap2dCam.panX = 0.0;
   umap2dCam.panY = 0.0;
@@ -2988,11 +3204,19 @@ async function switchMode(nextMode) {
   clearAll();
   updateStatusIndicator();
 
+  // Start loading 2D & 3D UMAP immediately so 3D embedding works without waiting for ONNX or drawing
+  ensureAtlasLoaded(nextMode);
+  ensureUmap3dLoaded(nextMode);
+  if (umapViewMode === "3d") {
+    syncUmap3dDataset(nextMode);
+  }
+
   // Lazy-load Fashion models/atlases on first switch (or render cached immediately)
   const st = store();
   if (!st.loaded) {
     await ensureModeLoaded(nextMode);
   }
+  if (activeMode !== nextMode) return;
   if (umapDisplayMode === "images") {
     const sprites = await ensureUmapSpritesLoaded(nextMode);
     if (activeMode === nextMode && sprites && umap3dViewer) {
@@ -3000,11 +3224,11 @@ async function switchMode(nextMode) {
     }
   }
   if (st.atlasData && !st.umapStaticCanvas) prerenderUmapAtlas(nextMode);
-  if (umapViewMode === "3d") {
+  if (umapViewMode === "3d" && umap3dSyncedMode !== nextMode) {
     await syncUmap3dDataset(nextMode);
   }
   updateUmap2dStatus();
-  renderUmapPoints([], 0);
+  renderUmapPoints(lastUmapPoints, lastUmapActiveIdx);
   renderConfusionMatrixAndMistakes(null, null);
   updateStatusIndicator();
   window.dispatchEvent(new CustomEvent("featurescope:modechange", { detail: { mode: activeMode } }));
@@ -3026,9 +3250,68 @@ function setTopbarMenuOpen(open) {
   const next = Boolean(open);
   topbarNav.classList.toggle("is-open", next);
   topbarMenuBtn.setAttribute("aria-expanded", String(next));
+  if (next) {
+    topbarNav.scrollTop = 0;
+  }
 }
 
 if (topbarMenuBtn && topbarNav) {
+  let menuTouchStartY = 0;
+
+  topbarNav.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches && e.touches.length === 1) {
+        menuTouchStartY = e.touches[0].clientY;
+      }
+    },
+    { passive: true },
+  );
+
+  topbarNav.addEventListener(
+    "touchmove",
+    (e) => {
+      if (!topbarNav.classList.contains("is-open")) return;
+      const maxScroll = topbarNav.scrollHeight - topbarNav.clientHeight;
+      if (maxScroll <= 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      const currentY =
+        e.touches && e.touches.length ? e.touches[0].clientY : menuTouchStartY;
+      const dy = currentY - menuTouchStartY;
+      menuTouchStartY = currentY;
+      const atTop = topbarNav.scrollTop <= 0 && dy > 0;
+      const atBottom = topbarNav.scrollTop >= maxScroll - 1 && dy < 0;
+      if (atTop || atBottom) {
+        e.preventDefault();
+      }
+      e.stopPropagation();
+    },
+    { passive: false },
+  );
+
+  topbarNav.addEventListener(
+    "wheel",
+    (e) => {
+      if (!topbarNav.classList.contains("is-open")) return;
+      const maxScroll = topbarNav.scrollHeight - topbarNav.clientHeight;
+      if (maxScroll <= 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      const atTop = topbarNav.scrollTop <= 0 && e.deltaY < 0;
+      const atBottom = topbarNav.scrollTop >= maxScroll - 1 && e.deltaY > 0;
+      if (atTop || atBottom) {
+        e.preventDefault();
+      }
+      e.stopPropagation();
+    },
+    { passive: false },
+  );
+
   topbarMenuBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     setTopbarMenuOpen(!topbarNav.classList.contains("is-open"));
@@ -3055,6 +3338,84 @@ if (topbarMenuBtn && topbarNav) {
       setTopbarMenuOpen(false);
     }
   });
+}
+
+// App-wide Full-Screen Toggle (Desktop & Mobile)
+const appFullscreenBtn = document.getElementById("app-fullscreen-btn");
+const APP_FS_ENTER_SVG =
+  '<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9" /><polyline points="9 21 3 21 3 15" /><line x1="21" y1="3" x2="14" y2="10" /><line x1="3" y1="21" x2="10" y2="14" /></svg>';
+const APP_FS_EXIT_SVG =
+  '<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20" /><polyline points="20 10 14 10 14 4" /><line x1="14" y1="10" x2="21" y2="3" /><line x1="3" y1="21" x2="10" y2="14" /></svg>';
+
+if (appFullscreenBtn) {
+  let appPseudoFs = false;
+
+  const getFullscreenElement = () =>
+    document.fullscreenElement ||
+    document.webkitFullscreenElement ||
+    document.msFullscreenElement ||
+    null;
+
+  const syncAppFullscreenBtn = () => {
+    const active = Boolean(getFullscreenElement()) || appPseudoFs;
+    appFullscreenBtn.classList.toggle("is-active", active);
+    appFullscreenBtn.setAttribute("aria-pressed", String(active));
+    const label = active ? "Exit full screen" : "Enter full screen";
+    appFullscreenBtn.setAttribute("aria-label", label);
+    appFullscreenBtn.title = label;
+    appFullscreenBtn.innerHTML = active ? APP_FS_EXIT_SVG : APP_FS_ENTER_SVG;
+  };
+
+  appFullscreenBtn.addEventListener("click", async () => {
+    const fsEl = getFullscreenElement();
+    const docEl = document.documentElement;
+    const requestFs =
+      docEl.requestFullscreen ||
+      docEl.webkitRequestFullscreen ||
+      docEl.msRequestFullscreen;
+    const exitFs =
+      document.exitFullscreen ||
+      document.webkitExitFullscreen ||
+      document.msExitFullscreen;
+
+    if (fsEl) {
+      try {
+        if (exitFs) await exitFs.call(document);
+      } catch (_) {}
+      appPseudoFs = false;
+      document.body.classList.remove("app-pseudo-fullscreen");
+      syncAppFullscreenBtn();
+      return;
+    }
+
+    if (requestFs) {
+      try {
+        await requestFs.call(docEl);
+        appPseudoFs = false;
+        syncAppFullscreenBtn();
+        return;
+      } catch (_) {
+        // Fall through to pseudo-fullscreen if blocked by browser policy
+      }
+    }
+
+    appPseudoFs = !appPseudoFs;
+    document.body.classList.toggle("app-pseudo-fullscreen", appPseudoFs);
+    if (appPseudoFs) {
+      window.scrollTo(0, 1);
+    }
+    syncAppFullscreenBtn();
+  });
+
+  document.addEventListener("fullscreenchange", () => {
+    if (!getFullscreenElement()) appPseudoFs = false;
+    syncAppFullscreenBtn();
+  });
+  document.addEventListener("webkitfullscreenchange", () => {
+    if (!getFullscreenElement()) appPseudoFs = false;
+    syncAppFullscreenBtn();
+  });
+  syncAppFullscreenBtn();
 }
 
 document.querySelectorAll("#fashion-stage-toggle .seg-toggle__btn").forEach((btn) => {
@@ -3498,12 +3859,379 @@ document.querySelectorAll("[data-preset]").forEach((btn) => {
   btn.addEventListener("click", () => drawPreset(btn.getAttribute("data-preset")));
 });
 
-const sampleFashionBtn = document.getElementById("sample-fashion-btn");
-if (sampleFashionBtn) {
-  sampleFashionBtn.addEventListener("click", () => {
-    sampleRealFashionItem();
+// ---------------------------------------------------------------------------
+// 28x28 Dataset Example List Modal (Digit List & Fashion List)
+// ---------------------------------------------------------------------------
+const sampleListModalEl = document.getElementById("sample-list-modal");
+const sampleListBackdropEl = document.getElementById("sample-list-backdrop");
+const sampleListTitleEl = document.getElementById("sample-list-title");
+const sampleListMetaEl = document.getElementById("sample-list-meta");
+const sampleListFiltersEl = document.getElementById("sample-list-filters");
+const sampleListBodyEl = document.getElementById("sample-list-body");
+const sampleListGridEl = document.getElementById("sample-list-grid");
+const sampleListCloseBtn = document.getElementById("sample-list-close-btn");
+const sampleListRandomBtn = document.getElementById("sample-list-random-btn");
+
+let sampleModalMode = "digits";
+let sampleModalClassFilter = -1; // -1 = All
+let sampleModalData = null;
+let lastPickedSampleKey = null;
+let sampleModalWasLenisStopped = false;
+let sampleTileScratchCanvas = null;
+let sampleTileScratchCtx = null;
+
+function isSampleListModalOpen() {
+  return Boolean(sampleListModalEl && !sampleListModalEl.hidden);
+}
+
+async function drawSpriteSampleToCanvas(mode, item, spriteImg, meta) {
+  if (activeMode !== mode) {
+    await switchMode(mode);
+  }
+  const st = modeStore[mode];
+  if (!st.loaded) {
+    await ensureModeLoaded(mode);
+  }
+
+  const tileSize = (meta && meta.tile_size) || 28;
+  if (!sampleTileScratchCanvas) {
+    sampleTileScratchCanvas = document.createElement("canvas");
+    sampleTileScratchCtx = sampleTileScratchCanvas.getContext("2d");
+  }
+  if (sampleTileScratchCanvas.width !== tileSize || sampleTileScratchCanvas.height !== tileSize) {
+    sampleTileScratchCanvas.width = tileSize;
+    sampleTileScratchCanvas.height = tileSize;
+  }
+
+  // Blit the single 28x28 tile into an isolated buffer first to prevent edge bleed from neighboring sprites
+  sampleTileScratchCtx.save();
+  sampleTileScratchCtx.fillStyle = "#000000";
+  sampleTileScratchCtx.fillRect(0, 0, tileSize, tileSize);
+  sampleTileScratchCtx.imageSmoothingEnabled = false;
+  sampleTileScratchCtx.drawImage(
+    spriteImg,
+    item.col * tileSize,
+    item.row * tileSize,
+    tileSize,
+    tileSize,
+    0,
+    0,
+    tileSize,
+    tileSize
+  );
+  sampleTileScratchCtx.restore();
+
+  clearAll();
+  hasInk = true;
+  canvasHintEl.classList.add("is-hidden");
+
+  const size = 204;
+  const ox = Math.round((drawCanvas.width - size) / 2);
+  const oy = Math.round((drawCanvas.height - size) / 2);
+  drawCtx.save();
+  drawCtx.fillStyle = "#000000";
+  drawCtx.fillRect(0, 0, drawCanvas.width, drawCanvas.height);
+  drawCtx.imageSmoothingEnabled = true;
+  drawCtx.imageSmoothingQuality = "high";
+  drawCtx.drawImage(sampleTileScratchCanvas, 0, 0, tileSize, tileSize, ox, oy, size, size);
+  drawCtx.restore();
+
+  const c = MODE_CONFIGS[mode];
+  const labelName = c.classNames[item.t] || String(item.t);
+  if (sampleMetaEl) {
+    sampleMetaEl.textContent =
+      mode === "fashion"
+        ? `Real #${item.idx} · ${labelName}`
+        : `Real #${item.idx} · Digit ${labelName}`;
+  }
+  lastPickedSampleKey = `${mode}:${item.idx}`;
+  activeItemIdx = 0;
+  await scheduleInference(true);
+  if (lenisInstance && typeof lenisInstance.resize === "function") {
+    requestAnimationFrame(() => lenisInstance.resize());
+  }
+}
+
+function getFilteredSampleModalItems() {
+  if (!sampleModalData || !sampleModalData.meta || !Array.isArray(sampleModalData.meta.items)) {
+    return [];
+  }
+  const items = sampleModalData.meta.items;
+  if (sampleModalClassFilter < 0) return items;
+  return items.filter((it) => it.t === sampleModalClassFilter);
+}
+
+function renderSampleModalFilters() {
+  if (!sampleListFiltersEl || !sampleModalData || !sampleModalData.meta) return;
+  const c = MODE_CONFIGS[sampleModalMode];
+  const items = sampleModalData.meta.items || [];
+  const counts = new Array(10).fill(0);
+  for (let i = 0; i < items.length; i++) {
+    const cls = items[i].t;
+    if (cls >= 0 && cls < 10) counts[cls]++;
+  }
+
+  sampleListFiltersEl.innerHTML = "";
+  const frag = document.createDocumentFragment();
+
+  const makeFilterBtn = (clsVal, labelText, countVal) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `sample-filter-btn${sampleModalClassFilter === clsVal ? " is-active" : ""}`;
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", String(sampleModalClassFilter === clsVal));
+    btn.innerHTML = `<span>${labelText}</span><span class="sample-filter-btn__count mono">${countVal}</span>`;
+    btn.addEventListener("click", () => {
+      sampleModalClassFilter = clsVal;
+      renderSampleModalFilters();
+      renderSampleModalGrid();
+      if (sampleListBodyEl) sampleListBodyEl.scrollTop = 0;
+    });
+    return btn;
+  };
+
+  frag.appendChild(makeFilterBtn(-1, "All", items.length));
+  for (let cls = 0; cls < 10; cls++) {
+    const label = c.shortNames ? c.shortNames[cls] : c.classNames[cls];
+    frag.appendChild(makeFilterBtn(cls, label, counts[cls]));
+  }
+  sampleListFiltersEl.appendChild(frag);
+}
+
+function renderSampleModalGrid() {
+  if (!sampleListGridEl || !sampleModalData || !sampleModalData.meta) return;
+  const c = MODE_CONFIGS[sampleModalMode];
+  const meta = sampleModalData.meta;
+  const spriteImg = sampleModalData.image;
+  const cols = meta.cols || 30;
+  const rows = meta.rows || 10;
+  const spriteUrl = c.urls.umapSpritesImg;
+  const items = getFilteredSampleModalItems();
+
+  if (sampleListMetaEl) {
+    const clsText =
+      sampleModalClassFilter >= 0
+        ? ` · ${sampleModalMode === "fashion" ? c.classNames[sampleModalClassFilter] : `Digit ${sampleModalClassFilter}`}`
+        : "";
+    sampleListMetaEl.textContent = `${items.length} real 28×28 examples${clsText}`;
+  }
+
+  sampleListGridEl.innerHTML = "";
+  if (items.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "sample-modal__status mono";
+    empty.textContent = "No 28×28 examples found.";
+    sampleListGridEl.appendChild(empty);
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  const bgSize = `${cols * 100}% ${rows * 100}%`;
+  const maxColDen = Math.max(1, cols - 1);
+  const maxRowDen = Math.max(1, rows - 1);
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const shortName = c.shortNames ? c.shortNames[item.t] : c.classNames[item.t];
+    const fullName = c.classNames[item.t] || String(item.t);
+    const key = `${sampleModalMode}:${item.idx}`;
+
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = `sample-tile${lastPickedSampleKey === key ? " is-selected" : ""}`;
+    tile.title = `${sampleModalMode === "fashion" ? fullName : `Digit ${fullName}`} (#${item.idx})`;
+    tile.setAttribute("aria-label", `Load ${sampleModalMode === "fashion" ? fullName : `digit ${fullName}`} example #${item.idx}`);
+
+    const imgSpan = document.createElement("span");
+    imgSpan.className = "sample-tile__img";
+    imgSpan.style.backgroundImage = `url("${spriteUrl}")`;
+    imgSpan.style.backgroundSize = bgSize;
+    imgSpan.style.backgroundPosition = `${(item.col / maxColDen) * 100}% ${(item.row / maxRowDen) * 100}%`;
+
+    const metaWrap = document.createElement("span");
+    metaWrap.className = "sample-tile__meta";
+
+    const clsSpan = document.createElement("span");
+    clsSpan.className = "sample-tile__cls";
+    clsSpan.textContent = shortName;
+
+    const idxSpan = document.createElement("span");
+    idxSpan.className = "sample-tile__idx mono";
+    idxSpan.textContent = `#${item.idx}`;
+
+    metaWrap.append(clsSpan, idxSpan);
+    tile.append(imgSpan, metaWrap);
+
+    tile.addEventListener("click", async () => {
+      closeSampleListModal();
+      await drawSpriteSampleToCanvas(sampleModalMode, item, spriteImg, meta);
+    });
+
+    frag.appendChild(tile);
+  }
+  sampleListGridEl.appendChild(frag);
+}
+
+function closeSampleListModal() {
+  if (!sampleListModalEl || sampleListModalEl.hidden) return;
+  sampleListModalEl.hidden = true;
+  document.body.classList.remove("sample-modal-open");
+  if (
+    sampleModalWasLenisStopped &&
+    lenisInstance &&
+    typeof lenisInstance.start === "function" &&
+    !document.body.classList.contains("intro-active")
+  ) {
+    lenisInstance.start();
+    if (typeof lenisInstance.resize === "function") {
+      lenisInstance.resize();
+      requestAnimationFrame(() => {
+        if (lenisInstance && typeof lenisInstance.resize === "function") {
+          lenisInstance.resize();
+        }
+      });
+    }
+  }
+  sampleModalWasLenisStopped = false;
+}
+
+async function openSampleListModal(mode = activeMode) {
+  if (!sampleListModalEl) return;
+  const targetMode = mode === "fashion" ? "fashion" : "digits";
+  if (sampleModalMode !== targetMode) {
+    sampleModalClassFilter = -1;
+  }
+  sampleModalMode = targetMode;
+  sampleModalData = null;
+
+  if (sampleListTitleEl) {
+    sampleListTitleEl.textContent = targetMode === "fashion" ? "Fashion list" : "Digit list";
+  }
+  if (sampleListMetaEl) {
+    sampleListMetaEl.textContent = "Loading 300 real 28×28 examples…";
+  }
+  if (sampleListFiltersEl) sampleListFiltersEl.innerHTML = "";
+  if (sampleListGridEl) {
+    sampleListGridEl.innerHTML = '<div class="sample-modal__status mono">Loading 28×28 examples…</div>';
+  }
+
+  sampleListModalEl.hidden = false;
+  document.body.classList.add("sample-modal-open");
+  if (sampleListBodyEl) sampleListBodyEl.scrollTop = 0;
+
+  if (
+    lenisInstance &&
+    typeof lenisInstance.stop === "function" &&
+    !lenisInstance.isStopped
+  ) {
+    lenisInstance.stop();
+    sampleModalWasLenisStopped = true;
+  }
+
+  const loaded = await ensureUmapSpritesLoaded(targetMode);
+  if (!isSampleListModalOpen() || sampleModalMode !== targetMode) return;
+
+  if (!loaded || !loaded.meta || !loaded.image) {
+    if (sampleListMetaEl) sampleListMetaEl.textContent = "Could not load examples";
+    if (sampleListGridEl) {
+      sampleListGridEl.innerHTML = '<div class="sample-modal__status mono">Unable to load 28×28 example sheet.</div>';
+    }
+    return;
+  }
+
+  sampleModalData = loaded;
+  renderSampleModalFilters();
+  renderSampleModalGrid();
+}
+
+const openDigitsListBtn = document.getElementById("open-digits-list-btn");
+if (openDigitsListBtn) {
+  openDigitsListBtn.addEventListener("click", () => {
+    openSampleListModal("digits");
   });
 }
+
+const openFashionListBtn = document.getElementById("open-fashion-list-btn");
+if (openFashionListBtn) {
+  openFashionListBtn.addEventListener("click", () => {
+    openSampleListModal("fashion");
+  });
+}
+
+if (sampleListCloseBtn) {
+  sampleListCloseBtn.addEventListener("click", () => closeSampleListModal());
+}
+if (sampleListBackdropEl) {
+  sampleListBackdropEl.addEventListener("click", () => closeSampleListModal());
+}
+if (sampleListRandomBtn) {
+  sampleListRandomBtn.addEventListener("click", async () => {
+    const items = getFilteredSampleModalItems();
+    if (!items.length || !sampleModalData) return;
+    const pick = items[Math.floor(Math.random() * items.length)];
+    const mode = sampleModalMode;
+    const { image, meta } = sampleModalData;
+    closeSampleListModal();
+    await drawSpriteSampleToCanvas(mode, pick, image, meta);
+  });
+}
+
+// Isolate scroll inside the modal body so touch/wheel never scroll-chains to the background page
+if (sampleListBodyEl) {
+  let modalTouchY = 0;
+  sampleListBodyEl.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches.length === 1) modalTouchY = e.touches[0].clientY;
+    },
+    { passive: true }
+  );
+  sampleListBodyEl.addEventListener(
+    "touchmove",
+    (e) => {
+      if (e.touches.length !== 1) return;
+      const curY = e.touches[0].clientY;
+      const dy = curY - modalTouchY;
+      modalTouchY = curY;
+      const maxScroll = sampleListBodyEl.scrollHeight - sampleListBodyEl.clientHeight;
+      if (maxScroll <= 0) {
+        e.preventDefault();
+        return;
+      }
+      if ((sampleListBodyEl.scrollTop <= 0 && dy > 0) || (sampleListBodyEl.scrollTop >= maxScroll && dy < 0)) {
+        e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+  sampleListBodyEl.addEventListener(
+    "wheel",
+    (e) => {
+      const maxScroll = sampleListBodyEl.scrollHeight - sampleListBodyEl.clientHeight;
+      if (
+        maxScroll <= 0 ||
+        (sampleListBodyEl.scrollTop <= 0 && e.deltaY < 0) ||
+        (sampleListBodyEl.scrollTop >= maxScroll && e.deltaY > 0)
+      ) {
+        e.preventDefault();
+      }
+      e.stopPropagation();
+    },
+    { passive: false }
+  );
+}
+
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.key === "Escape" && isSampleListModalOpen()) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSampleListModal();
+    }
+  },
+  true
+);
 
 if (xrayPlayBtn) {
   xrayPlayBtn.addEventListener("click", () => {
@@ -3546,11 +4274,14 @@ if (nnGraphWrap && nnFullscreenBtn && nnGraph) {
       active ? "Exit full screen neural network view" : "Open full screen neural network view"
     );
     nnGraph.setExpanded(active);
+    if (currentNeuronSelection) {
+      requestAnimationFrame(() => syncNeuronRail(currentNeuronSelection, { forceRebuild: true }));
+    }
 
     if (lenisInstance) {
       if (active) {
         lenisInstance.stop();
-      } else if (!document.body.classList.contains("intro-active")) {
+      } else if (!document.body.classList.contains("intro-active") && !isUmapFullscreenFn()) {
         lenisInstance.start();
       }
     }
@@ -4220,6 +4951,7 @@ function renderNeuronInspector(selection) {
   if (!nnInspectorEl) return;
   if (!selection) {
     nnInspectorEl.hidden = true;
+    syncNeuronRail(null);
     return;
   }
 
@@ -4590,11 +5322,309 @@ function renderNeuronInspector(selection) {
       outputsEl.append(chip);
     });
   }
+
+  syncNeuronRail(selection);
+}
+
+// ---------------------------------------------------------------------------
+// Vertical Neuron Focus Scroll Bar (PC & Mobile)
+// ---------------------------------------------------------------------------
+const nnNeuronRailEl = document.getElementById("nn-neuron-rail");
+const nnRailScrollEl = document.getElementById("nn-rail-scroll");
+const nnRailPosEl = document.getElementById("nn-rail-pos");
+const nnRailPrevLayerBtn = document.getElementById("nn-rail-prev-layer");
+const nnRailNextLayerBtn = document.getElementById("nn-rail-next-layer");
+
+const NN_RAIL_ROW_H = 26;
+let nnRailLayerIdx = -1;
+let nnRailNodesKey = "";
+let nnRailNodes = [];
+let nnRailSyncing = false;
+let nnRailScrollActive = false;
+let nnRailScrollIdleTimer = 0;
+
+function formatRailNodeLabel(layerIdx, realIdx) {
+  const c = cfg();
+  const isSpecView = Boolean(nnGraph && nnGraph.state && nnGraph.state.isSpecialistView);
+  if (layerIdx === 5) {
+    if (activeMode === "fashion") {
+      const clsIdx = isSpecView ? (FASHION_FOCUS_IDS[realIdx] ?? realIdx) : realIdx;
+      const shortName = c.shortNames ? c.shortNames[clsIdx] : c.classNames[clsIdx];
+      return String(shortName || clsIdx).slice(0, 4);
+    }
+    return String(realIdx);
+  }
+  if (layerIdx === 0) return `i${realIdx + 1}`;
+  return `#${realIdx}`;
+}
+
+function syncNeuronRail(selection, { forceRebuild = false } = {}) {
+  if (!nnNeuronRailEl || !nnRailScrollEl || !nnGraph) return;
+  if (!selection) {
+    nnNeuronRailEl.hidden = true;
+    nnRailLayerIdx = -1;
+    nnRailNodes = [];
+    nnRailNodesKey = "";
+    return;
+  }
+
+  const layerIdx = selection.layerIdx;
+  const nodes = nnGraph.getVisibleLayerNodes(layerIdx);
+  if (!nodes.length) {
+    nnNeuronRailEl.hidden = true;
+    return;
+  }
+
+  nnNeuronRailEl.hidden = false;
+  nnNeuronRailEl.classList.remove("is-left");
+  nnNeuronRailEl.classList.add("is-right");
+
+  if (nnRailPrevLayerBtn) nnRailPrevLayerBtn.disabled = layerIdx <= 0;
+  if (nnRailNextLayerBtn) nnRailNextLayerBtn.disabled = layerIdx >= 5;
+
+  let activeNodeIdx = nodes.findIndex((n) => n.realIdx === selection.realIdx);
+  if (activeNodeIdx < 0) {
+    activeNodeIdx = nodes.reduce(
+      (best, n, i) =>
+        Math.abs(n.realIdx - selection.realIdx) < Math.abs(nodes[best].realIdx - selection.realIdx)
+          ? i
+          : best,
+      0
+    );
+  }
+
+  if (nnRailPosEl) {
+    nnRailPosEl.textContent = `${activeNodeIdx + 1}/${nodes.length}`;
+  }
+
+  const viewH = nnRailScrollEl.clientHeight || 160;
+  const pad = Math.max(0, Math.floor((viewH - NN_RAIL_ROW_H) / 2));
+  const key = `${activeMode}:${fashionStage}:${layerIdx}:${nodes.length}:${nodes[0].realIdx}:${nodes[nodes.length - 1].realIdx}:${viewH}`;
+
+  nnRailLayerIdx = layerIdx;
+  nnRailNodes = nodes;
+
+  if (forceRebuild || key !== nnRailNodesKey) {
+    nnRailNodesKey = key;
+    nnRailScrollEl.innerHTML = "";
+
+    const frag = document.createDocumentFragment();
+    const topSpacer = document.createElement("div");
+    topSpacer.className = "nn-rail__spacer";
+    topSpacer.style.height = `${pad}px`;
+    frag.appendChild(topSpacer);
+
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = `nn-rail__row${i === activeNodeIdx ? " is-active" : ""}`;
+      row.dataset.nodeIdx = String(i);
+      row.dataset.realIdx = String(node.realIdx);
+      row.title = node.label || `Neuron #${node.realIdx}`;
+
+      const dot = document.createElement("span");
+      dot.className = "nn-rail__dot";
+      const intensity = Math.max(0, Math.min(1, node.act || 0));
+      if (i !== activeNodeIdx) {
+        dot.style.backgroundColor = `rgba(226, 232, 240, ${(0.14 + 0.72 * intensity).toFixed(2)})`;
+      }
+
+      const idxEl = document.createElement("span");
+      idxEl.className = "nn-rail__idx";
+      idxEl.textContent = formatRailNodeLabel(layerIdx, node.realIdx);
+
+      row.append(dot, idxEl);
+      row.addEventListener("click", (e) => {
+        e.stopPropagation();
+        nnRailScrollActive = false;
+        nnGraph.selectNeuron(layerIdx, node.realIdx);
+      });
+      frag.appendChild(row);
+    }
+
+    const botSpacer = document.createElement("div");
+    botSpacer.className = "nn-rail__spacer";
+    botSpacer.style.height = `${pad}px`;
+    frag.appendChild(botSpacer);
+
+    nnRailScrollEl.appendChild(frag);
+  } else {
+    const rows = nnRailScrollEl.querySelectorAll(".nn-rail__row");
+    for (let i = 0; i < rows.length; i++) {
+      const isAct = i === activeNodeIdx;
+      rows[i].classList.toggle("is-active", isAct);
+      const dot = rows[i].firstElementChild;
+      if (dot) {
+        if (isAct) {
+          dot.style.backgroundColor = "";
+        } else {
+          const intensity = Math.max(0, Math.min(1, (nodes[i] && nodes[i].act) || 0));
+          dot.style.backgroundColor = `rgba(226, 232, 240, ${(0.14 + 0.72 * intensity).toFixed(2)})`;
+        }
+      }
+    }
+  }
+
+  if (!nnRailScrollActive) {
+    nnRailSyncing = true;
+    nnRailScrollEl.scrollTop = activeNodeIdx * NN_RAIL_ROW_H;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        nnRailSyncing = false;
+      });
+    });
+  }
+}
+
+if (nnNeuronRailEl) {
+  nnNeuronRailEl.addEventListener("pointerdown", (e) => e.stopPropagation());
+}
+
+if (nnRailPrevLayerBtn && nnGraph) {
+  nnRailPrevLayerBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    nnRailScrollActive = false;
+    nnGraph.stepLayer(-1);
+  });
+}
+
+if (nnRailNextLayerBtn && nnGraph) {
+  nnRailNextLayerBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    nnRailScrollActive = false;
+    nnGraph.stepLayer(1);
+  });
+}
+
+if (nnRailScrollEl && nnGraph) {
+  let railTouchY = 0;
+
+  nnRailScrollEl.addEventListener(
+    "scroll",
+    () => {
+      if (nnRailSyncing || !currentNeuronSelection || nnRailLayerIdx < 0 || !nnRailNodes.length) {
+        return;
+      }
+      nnRailScrollActive = true;
+      clearTimeout(nnRailScrollIdleTimer);
+      nnRailScrollIdleTimer = setTimeout(() => {
+        nnRailScrollActive = false;
+      }, 150);
+
+      const targetIdx = Math.max(
+        0,
+        Math.min(nnRailNodes.length - 1, Math.round(nnRailScrollEl.scrollTop / NN_RAIL_ROW_H))
+      );
+      const targetNode = nnRailNodes[targetIdx];
+      if (
+        targetNode &&
+        (currentNeuronSelection.layerIdx !== nnRailLayerIdx ||
+          currentNeuronSelection.realIdx !== targetNode.realIdx)
+      ) {
+        nnGraph.selectNeuron(nnRailLayerIdx, targetNode.realIdx);
+      }
+    },
+    { passive: true }
+  );
+
+  nnRailScrollEl.addEventListener(
+    "touchstart",
+    (e) => {
+      e.stopPropagation();
+      if (e.touches.length === 1) railTouchY = e.touches[0].clientY;
+    },
+    { passive: true }
+  );
+
+  nnRailScrollEl.addEventListener(
+    "touchmove",
+    (e) => {
+      e.stopPropagation();
+      if (e.touches.length !== 1) return;
+      const curY = e.touches[0].clientY;
+      const dy = curY - railTouchY;
+      railTouchY = curY;
+      const maxScroll = nnRailScrollEl.scrollHeight - nnRailScrollEl.clientHeight;
+      if (maxScroll <= 0) {
+        e.preventDefault();
+        return;
+      }
+      if ((nnRailScrollEl.scrollTop <= 0 && dy > 0) || (nnRailScrollEl.scrollTop >= maxScroll && dy < 0)) {
+        e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+
+  nnRailScrollEl.addEventListener(
+    "wheel",
+    (e) => {
+      const maxScroll = nnRailScrollEl.scrollHeight - nnRailScrollEl.clientHeight;
+      if (
+        maxScroll <= 0 ||
+        (nnRailScrollEl.scrollTop <= 0 && e.deltaY < 0) ||
+        (nnRailScrollEl.scrollTop >= maxScroll && e.deltaY > 0)
+      ) {
+        e.preventDefault();
+      }
+      e.stopPropagation();
+    },
+    { passive: false }
+  );
+
+  window.addEventListener("resize", () => {
+    if (currentNeuronSelection && !nnNeuronRailEl.hidden) {
+      syncNeuronRail(currentNeuronSelection, { forceRebuild: true });
+    }
+  });
 }
 
 if (nnInspectorEl) {
+  let insTouchY = 0;
   nnInspectorEl.addEventListener("pointerdown", (e) => e.stopPropagation());
-  nnInspectorEl.addEventListener("wheel", (e) => e.stopPropagation(), { passive: true });
+  nnInspectorEl.addEventListener(
+    "touchstart",
+    (e) => {
+      e.stopPropagation();
+      if (e.touches.length === 1) insTouchY = e.touches[0].clientY;
+    },
+    { passive: true }
+  );
+  nnInspectorEl.addEventListener(
+    "touchmove",
+    (e) => {
+      e.stopPropagation();
+      if (e.touches.length !== 1) return;
+      const curY = e.touches[0].clientY;
+      const dy = curY - insTouchY;
+      insTouchY = curY;
+      const maxScroll = nnInspectorEl.scrollHeight - nnInspectorEl.clientHeight;
+      if (maxScroll <= 0) {
+        e.preventDefault();
+        return;
+      }
+      if ((nnInspectorEl.scrollTop <= 0 && dy > 0) || (nnInspectorEl.scrollTop >= maxScroll && dy < 0)) {
+        e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+  nnInspectorEl.addEventListener(
+    "wheel",
+    (e) => {
+      const maxScroll = nnInspectorEl.scrollHeight - nnInspectorEl.clientHeight;
+      if (
+        maxScroll <= 0 ||
+        (nnInspectorEl.scrollTop <= 0 && e.deltaY < 0) ||
+        (nnInspectorEl.scrollTop >= maxScroll && e.deltaY > 0)
+      ) {
+        e.preventDefault();
+      }
+      e.stopPropagation();
+    },
+    { passive: false }
+  );
 }
 
 if (nnInsCloseBtn && nnGraph) {
@@ -4923,6 +5953,7 @@ window.addEventListener("keydown", (e) => {
     e.key === "Escape" &&
     currentNeuronSelection &&
     nnGraph &&
+    !isUmapFullscreenFn() &&
     document.fullscreenElement !== nnGraphWrap &&
     !(nnGraphWrap && nnGraphWrap.classList.contains("is-fullscreen"))
   ) {
@@ -4950,12 +5981,15 @@ const studioApi = {
     cfg: cfg(),
     store: store(),
     isFullscreen: isNnFullscreenFn(),
+    isUmapFullscreen: isUmapFullscreenFn(),
     isInspectorOpen: Boolean(currentNeuronSelection && nnInspectorEl && !nnInspectorEl.hidden),
   }),
   switchMode,
   ensureModeLoaded,
   drawPreset,
   sampleRealFashionItem,
+  openSampleListModal,
+  closeSampleListModal,
   scheduleInference,
   selectActiveItem,
   setFashionStage,
@@ -4971,6 +6005,7 @@ const studioApi = {
       nnGraph.selectNeuron(layerIdx, realIdx, { notify: false });
       currentNeuronSelection = null;
       if (nnInspectorEl) nnInspectorEl.hidden = true;
+      syncNeuronRail(null);
     }
   },
   inspectNeuron: (layerIdx, realIdx) => {
@@ -4980,6 +6015,7 @@ const studioApi = {
     if (nnGraph) nnGraph.selectNeuron(null, null, { notify: true });
   },
   exitNnFullscreen: () => exitNnFullscreenFn(),
+  exitUmapFullscreen: () => exitUmapFullscreenFn(),
   setLenisEnabled: (enabled) => {
     if (!lenisInstance) return;
     if (enabled) {

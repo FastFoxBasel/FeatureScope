@@ -119,7 +119,7 @@ function createTourHarness() {
   };
 }
 
-test("the next phase stays hidden until its interstitial has been read", async () => {
+test("the next phase switches in the background behind the interstitial once covered", async () => {
   const { document, window, flushTimers } = createTourHarness();
   const studio = {
     getState: () => ({
@@ -143,6 +143,7 @@ test("the next phase stays hidden until its interstitial has been read", async (
 
   document.getElementById("tour-next-btn").dispatch("click");
 
+  // While the interstitial is still fading in, phase 1 stays behind it (no flash)
   assert.equal(document.getElementById("tour-step-pill").textContent, "01 / 08");
   assert.equal(document.getElementById("tour-body").children[0].className, "tour-ds-grid");
   assert.equal(
@@ -150,11 +151,48 @@ test("the next phase stays hidden until its interstitial has been read", async (
     "Draw or load a digit"
   );
 
-  interstitialButton.dispatch("click", { stopPropagation() {} });
-
-  assert.equal(document.getElementById("tour-step-pill").textContent, "01 / 08");
+  // Once the interstitial has fully faded in, phase 2 mounts in the background before clicking Continue
   flushTimers();
-
   assert.equal(document.getElementById("tour-step-pill").textContent, "02 / 08");
   assert.equal(document.getElementById("tour-body").children[0].className, "tour-two-col");
+  assert.equal(document.getElementById("tour-interstitial").hidden, false);
+
+  // Clicking Continue fades out the interstitial onto the already-switched phase 2
+  interstitialButton.dispatch("click", { stopPropagation() {} });
+  assert.equal(document.getElementById("tour-step-pill").textContent, "02 / 08");
+  flushTimers();
+  assert.equal(document.getElementById("tour-interstitial").hidden, true);
+});
+
+test("clicking Continue early switches phases immediately before fade-out", async () => {
+  const { document, window, flushTimers } = createTourHarness();
+  const studio = {
+    getState: () => ({
+      activeMode: "digits",
+      hasInk: true,
+      isFullscreen: false,
+      segmentedCount: 1,
+      cfg: { itemSingular: "digit", itemPlural: "digits" },
+    }),
+    setLenisEnabled() {},
+    syncScrollLayout() {},
+  };
+  const tour = window.FeatureScopeTour;
+
+  tour.init(studio);
+  await tour.start();
+
+  const interstitialButton = document.getElementById("tour-interstitial-btn");
+  interstitialButton.dispatch("click", { stopPropagation() {} });
+  flushTimers();
+
+  document.getElementById("tour-next-btn").dispatch("click");
+  assert.equal(document.getElementById("tour-step-pill").textContent, "01 / 08");
+
+  // Dismissing before the 450ms cover timer fires still switches before fade-out starts
+  interstitialButton.dispatch("click", { stopPropagation() {} });
+  assert.equal(document.getElementById("tour-step-pill").textContent, "02 / 08");
+  assert.equal(document.getElementById("tour-body").children[0].className, "tour-two-col");
+  flushTimers();
+  assert.equal(document.getElementById("tour-interstitial").hidden, true);
 });

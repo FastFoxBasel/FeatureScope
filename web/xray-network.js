@@ -338,6 +338,22 @@
       }
     }
 
+    getVisibleLayerNodes(layerIdx) {
+      const layer = this.nodesByLayer[layerIdx];
+      if (!layer || !layer.length) return [];
+      return layer.map((node, nodeIdx) => ({
+        nodeIdx,
+        realIdx: node.realIdx,
+        act: node.act || 0,
+        label: node.label || "",
+      }));
+    }
+
+    stepLayer(delta) {
+      if (!delta) return;
+      this._moveSelection({ layer: delta > 0 ? 1 : -1, vertical: 0 });
+    }
+
     _moveSelection(direction) {
       const layers = this.nodesByLayer;
       if (!layers.length) return;
@@ -433,25 +449,6 @@
       this.canvas.addEventListener("pointerleave", () => {
         this.hoverNode = null;
         this.canvas.style.cursor = "default";
-      });
-
-      this.canvas.addEventListener("keydown", (e) => {
-        const key = e.key.toLowerCase();
-        const direction = {
-          arrowup: { layer: 0, vertical: -1 },
-          w: { layer: 0, vertical: -1 },
-          arrowdown: { layer: 0, vertical: 1 },
-          s: { layer: 0, vertical: 1 },
-          arrowleft: { layer: -1, vertical: 0 },
-          a: { layer: -1, vertical: 0 },
-          arrowright: { layer: 1, vertical: 0 },
-          d: { layer: 1, vertical: 0 },
-        }[key];
-        if (!direction || e.altKey || e.ctrlKey || e.metaKey) return;
-        e.preventDefault();
-        this.hoverNode = null;
-        this.canvas.style.cursor = "default";
-        this._moveSelection(direction);
       });
 
       // Left-click selects a neuron to inspect what it represents; clicking it again or empty canvas clears selection
@@ -582,7 +579,18 @@
             ? [W * 0.095, W * 0.25, W * 0.405, W * 0.56, W * 0.71, W * 0.84]
             : [W * 0.10, W * 0.27, W * 0.44, W * 0.60, W * 0.76, W * 0.90];
       }
-      const topPad = expanded ? Math.max(58 * dpr, H * 0.085) : H * 0.16;
+      const isVerticalScreen =
+        typeof window !== "undefined" &&
+        (window.innerHeight > window.innerWidth ||
+          (typeof window.matchMedia === "function" &&
+            window.matchMedia("(orientation: portrait)").matches));
+      const topPad = isVerticalScreen
+        ? expanded
+          ? Math.max(24 * dpr, H * 0.04)
+          : Math.max(18 * dpr, H * 0.065)
+        : expanded
+          ? Math.max(58 * dpr, H * 0.085)
+          : H * 0.16;
       const botPad = expanded ? Math.max(52 * dpr, H * 0.075) : Math.max(46 * dpr, H * 0.13);
       const spanY = Math.max(80 * dpr, H - topPad - botPad);
       const midY = topPad + spanY * 0.5;
@@ -749,20 +757,23 @@
       ctx.restore();
 
       // 2. Two-line column headers matching active architecture tensor dimensions
+      //    Hidden on vertical/portrait screens where narrow column spacing causes title collisions
       ctx.save();
       ctx.textAlign = "center";
-      const titleSize = (expanded ? 11.5 : 10) * dpr;
-      const subSize = (expanded ? 9.5 : 8.6) * dpr;
-      const titleY = expanded ? topPad * 0.36 : topPad * 0.34;
-      const subY = expanded ? topPad * 0.66 : topPad * 0.62;
-      specs.forEach((spec, i) => {
-        ctx.font = `500 ${titleSize}px "IBM Plex Mono", monospace`;
-        ctx.fillStyle = i === 5 ? "rgba(237, 237, 237, 0.92)" : "rgba(237, 237, 237, 0.78)";
-        ctx.fillText(spec.title, xCols[i], titleY);
-        ctx.font = `400 ${subSize}px "IBM Plex Mono", monospace`;
-        ctx.fillStyle = "rgba(133, 133, 139, 0.85)";
-        ctx.fillText(expanded ? spec.expandedSub : spec.compactSub, xCols[i], subY);
-      });
+      if (!isVerticalScreen) {
+        const titleSize = (expanded ? 11.5 : 10) * dpr;
+        const subSize = (expanded ? 9.5 : 8.6) * dpr;
+        const titleY = expanded ? topPad * 0.36 : topPad * 0.34;
+        const subY = expanded ? topPad * 0.66 : topPad * 0.62;
+        specs.forEach((spec, i) => {
+          ctx.font = `500 ${titleSize}px "IBM Plex Mono", monospace`;
+          ctx.fillStyle = i === 5 ? "rgba(237, 237, 237, 0.92)" : "rgba(237, 237, 237, 0.78)";
+          ctx.fillText(spec.title, xCols[i], titleY);
+          ctx.font = `400 ${subSize}px "IBM Plex Mono", monospace`;
+          ctx.fillStyle = "rgba(133, 133, 139, 0.85)";
+          ctx.fillText(expanded ? spec.expandedSub : spec.compactSub, xCols[i], subY);
+        });
+      }
 
       // Subtle UMAP branch callout from FC1 EMB (hidden in Specialist view)
       if (arch.showUmapCallout !== false) {
@@ -1013,58 +1024,73 @@
         }
       }
 
-      // 5. Bottom live hover / selected / active item readout (centered between Controls spot & Full screen button)
+      // 5. Bottom live hover / selected / active item readout (full width left of Full screen button, never squished)
       const totalNeurons = specs[1].count + specs[2].count + specs[3].count + specs[4].count + specs[5].count;
       const itemWord = arch.itemWord || "Digit";
-      const leftReserve = (expanded ? 305 : 275) * dpr;
-      const rightReserve = (expanded ? 140 : 122) * dpr;
+      const leftReserve = (expanded ? 18 : 14) * dpr;
+      const rightReserve = (expanded ? 132 : 116) * dpr;
       const availW = W - leftReserve - rightReserve;
       if (availW >= 120 * dpr) {
         ctx.save();
-        ctx.font = `500 ${(expanded ? 11.5 : 10) * dpr}px "IBM Plex Mono", monospace`;
+        ctx.font = `500 ${(expanded ? 11.5 : 10.5) * dpr}px "IBM Plex Mono", monospace`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         const readoutX = leftReserve + availW * 0.5;
         const readoutY = H - (expanded ? 22 : 16) * dpr;
-        const maxReadoutW = availW - 12 * dpr;
+        const maxReadoutW = Math.max(80 * dpr, availW - 12 * dpr);
+
+        const fitText = (txt) => {
+          if (ctx.measureText(txt).width <= maxReadoutW) return txt;
+          const ellipsis = "…";
+          let lo = 0;
+          let hi = txt.length;
+          while (lo < hi) {
+            const mid = Math.ceil((lo + hi) / 2);
+            if (ctx.measureText(txt.slice(0, mid) + ellipsis).width <= maxReadoutW) {
+              lo = mid;
+            } else {
+              hi = mid - 1;
+            }
+          }
+          return lo > 0 ? txt.slice(0, lo).trimEnd() + ellipsis : ellipsis;
+        };
+
         if (hov && layers[hov.layerIdx] && layers[hov.layerIdx][hov.nodeIdx]) {
           const node = layers[hov.layerIdx][hov.nodeIdx];
           const pct = (node.act * 100).toFixed(1);
           ctx.fillStyle = "#ededed";
           ctx.fillText(
-            `${node.label} · ${pct}% · click to inspect`,
+            fitText(`${node.label} · ${pct}% · click to inspect`),
             readoutX,
-            readoutY,
-            maxReadoutW
+            readoutY
           );
         } else if (selVisual && layers[selVisual.layerIdx] && layers[selVisual.layerIdx][selVisual.nodeIdx]) {
           const node = layers[selVisual.layerIdx][selVisual.nodeIdx];
           const pct = (node.act * 100).toFixed(1);
           ctx.fillStyle = "#47a8ff";
           ctx.fillText(
-            `Inspecting ${node.label} · ${pct}% · click empty space to close`,
+            fitText(`Inspecting ${node.label} · ${pct}% · click empty space to close`),
             readoutX,
-            readoutY,
-            maxReadoutW
+            readoutY
           );
         } else if (st) {
           ctx.fillStyle = "rgba(161, 161, 166, 0.85)";
           const modeHint = expanded ? `all ${totalNeurons} neurons` : "click a neuron to inspect";
           ctx.fillText(
-            `${itemWord} #${st.digitIdx + 1}/${st.totalDigits} → Pred ${st.predLabel} · ${modeHint}`,
+            fitText(`${itemWord} #${st.digitIdx + 1}/${st.totalDigits} → Pred ${st.predLabel} · ${modeHint}`),
             readoutX,
-            readoutY,
-            maxReadoutW
+            readoutY
           );
         } else {
           ctx.fillStyle = "rgba(133, 133, 139, 0.78)";
           ctx.fillText(
-            expanded
-              ? `Full ${arch.modelName} topology (Input 784 minimized)`
-              : "Click a neuron to inspect",
+            fitText(
+              expanded
+                ? `Full ${arch.modelName} topology (Input 784 minimized)`
+                : "Click a neuron to inspect"
+            ),
             readoutX,
-            readoutY,
-            maxReadoutW
+            readoutY
           );
         }
         ctx.restore();

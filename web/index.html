@@ -10,7 +10,7 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css?v=fs19" />
+    <link rel="stylesheet" href="./styles.css?v=fs31" />
   </head>
   <body class="intro-active">
     <!-- Paper-Tube Free-Fall Intro (idle horizontal spin -> click button to zoom & dim) -->
@@ -71,7 +71,7 @@
           </div>
         </div>
 
-        <nav class="topbar__links" id="topbar-nav" aria-label="Primary">
+        <nav class="topbar__links" id="topbar-nav" aria-label="Primary" data-lenis-prevent data-lenis-prevent-wheel data-lenis-prevent-touch>
           <div class="mode-switch mode-switch--menu" role="group" aria-label="Dataset mode">
             <button
               class="mode-switch__btn is-active"
@@ -115,6 +115,22 @@
         </button>
 
         <button class="btn btn--sm btn--ghost tour-topbar-skip" id="tour-topbar-skip" type="button" hidden>Skip to studio</button>
+
+        <button
+          class="topbar__fs-btn"
+          id="app-fullscreen-btn"
+          type="button"
+          aria-pressed="false"
+          aria-label="Enter full screen"
+          title="Enter full screen"
+        >
+          <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 3 21 3 21 9" />
+            <polyline points="9 21 3 21 3 15" />
+            <line x1="21" y1="3" x2="14" y2="10" />
+            <line x1="3" y1="21" x2="10" y2="14" />
+          </svg>
+        </button>
 
         <div class="status-readout mono" id="model-status">
           <span class="status-readout__dot" aria-hidden="true"></span>
@@ -280,25 +296,39 @@
 
             <div class="subblock" id="block-presets">
               <div class="subblock__label">
-                <span id="presets-label">Challenge presets</span>
+                <span id="presets-label">Digit samples &amp; presets</span>
                 <span class="mono" id="sample-meta"></span>
               </div>
-              <div class="presets__row" id="presets-digits">
-                <button class="btn btn--sm" type="button" data-preset="num2026">2026</button>
-                <button class="btn btn--sm" type="button" data-preset="tilted7">Tilted 7</button>
-                <button class="btn btn--sm" type="button" data-preset="offcenter6">Off-center 6</button>
-                <button class="btn btn--sm" type="button" data-preset="twostroke5">Two-stroke 5</button>
-                <button class="btn btn--sm" type="button" data-preset="smiley">Smiley face</button>
-                <button class="btn btn--sm" type="button" data-preset="letterA">Letter A</button>
+              <div class="presets__group" id="presets-digits">
+                <button class="btn btn--sm btn--accent-soft sample-real-btn" id="open-digits-list-btn" type="button">
+                  <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="7" height="7" rx="1" />
+                    <rect x="14" y="3" width="7" height="7" rx="1" />
+                    <rect x="3" y="14" width="7" height="7" rx="1" />
+                    <rect x="14" y="14" width="7" height="7" rx="1" />
+                  </svg>
+                  <span>Digit list</span>
+                  <span class="sample-real-btn__count mono">300 · 28×28</span>
+                </button>
+                <div class="presets__row">
+                  <button class="btn btn--sm" type="button" data-preset="num2026">2026</button>
+                  <button class="btn btn--sm" type="button" data-preset="tilted7">Tilted 7</button>
+                  <button class="btn btn--sm" type="button" data-preset="offcenter6">Off-center 6</button>
+                  <button class="btn btn--sm" type="button" data-preset="twostroke5">Two-stroke 5</button>
+                  <button class="btn btn--sm" type="button" data-preset="smiley">Smiley face</button>
+                  <button class="btn btn--sm" type="button" data-preset="letterA">Letter A</button>
+                </div>
               </div>
               <div class="presets__fashion" id="presets-fashion" hidden>
-                <button class="btn btn--sm btn--accent-soft sample-real-btn" id="sample-fashion-btn" type="button">
-                  <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <rect x="3" y="3" width="18" height="18" rx="2" />
-                    <circle cx="8.5" cy="8.5" r="1.5" />
-                    <path d="M21 15l-5-5L5 21" />
+                <button class="btn btn--sm btn--accent-soft sample-real-btn" id="open-fashion-list-btn" type="button">
+                  <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="7" height="7" rx="1" />
+                    <rect x="14" y="3" width="7" height="7" rx="1" />
+                    <rect x="3" y="14" width="7" height="7" rx="1" />
+                    <rect x="14" y="14" width="7" height="7" rx="1" />
                   </svg>
-                  <span>Sample real Fashion-MNIST</span>
+                  <span>Fashion list</span>
+                  <span class="sample-real-btn__count mono">300 · 28×28</span>
                 </button>
                 <div class="presets__row">
                   <button class="btn btn--sm" type="button" data-preset="fashion_tshirt">T-shirt</button>
@@ -467,186 +497,202 @@
             </div>
 
             <div class="xray-main-grid">
-              <!-- LEFT: 5-Stage Decomposition Strip + Animated 6-Layer Network Graph -->
-              <div class="xray-stage">
-                <div class="decomp-strip" id="decomp-strip">
-                  <div class="decomp-card" data-decomp-stage="0">
-                    <canvas id="decomp-input" width="28" height="28"></canvas>
-                    <div class="decomp-card__title">Input (784)</div>
-                    <div class="decomp-card__sub mono">28×28</div>
-                  </div>
-                  <div class="decomp-card" data-decomp-stage="1">
-                    <canvas id="decomp-conv1" width="28" height="28"></canvas>
-                    <div class="decomp-card__title" id="decomp-c1-title">Conv1 edges</div>
-                    <div class="decomp-card__sub mono" id="decomp-c1-sub">24 @ 28×28</div>
-                  </div>
-                  <div class="decomp-card" data-decomp-stage="2">
-                    <canvas id="decomp-conv2" width="28" height="28"></canvas>
-                    <div class="decomp-card__title" id="decomp-c2-title">Conv2 + pool</div>
-                    <div class="decomp-card__sub mono" id="decomp-c2-sub">24 @ 14×14</div>
-                  </div>
-                  <div class="decomp-card" data-decomp-stage="3">
-                    <canvas id="decomp-conv3" width="28" height="28"></canvas>
-                    <div class="decomp-card__title" id="decomp-c3-title">Conv3 + pool</div>
-                    <div class="decomp-card__sub mono" id="decomp-c3-sub">48 @ 7×7</div>
-                  </div>
-                  <div class="decomp-card" data-decomp-stage="4">
-                    <canvas id="occlusion-canvas" width="28" height="28"></canvas>
-                    <div class="decomp-card__title">Occlusion</div>
-                    <div class="decomp-card__sub mono" id="occlusion-ms">49× map</div>
-                  </div>
+              <!-- TOP BAND: 5-Stage Decomposition Strip -->
+              <div class="decomp-strip" id="decomp-strip">
+                <div class="decomp-card" data-decomp-stage="0">
+                  <canvas id="decomp-input" width="28" height="28"></canvas>
+                  <div class="decomp-card__title">Input (784)</div>
+                  <div class="decomp-card__sub mono">28×28</div>
                 </div>
+                <div class="decomp-card" data-decomp-stage="1">
+                  <canvas id="decomp-conv1" width="28" height="28"></canvas>
+                  <div class="decomp-card__title" id="decomp-c1-title">Conv1 edges</div>
+                  <div class="decomp-card__sub mono" id="decomp-c1-sub">24 @ 28×28</div>
+                </div>
+                <div class="decomp-card" data-decomp-stage="2">
+                  <canvas id="decomp-conv2" width="28" height="28"></canvas>
+                  <div class="decomp-card__title" id="decomp-c2-title">Conv2 + pool</div>
+                  <div class="decomp-card__sub mono" id="decomp-c2-sub">24 @ 14×14</div>
+                </div>
+                <div class="decomp-card" data-decomp-stage="3">
+                  <canvas id="decomp-conv3" width="28" height="28"></canvas>
+                  <div class="decomp-card__title" id="decomp-c3-title">Conv3 + pool</div>
+                  <div class="decomp-card__sub mono" id="decomp-c3-sub">48 @ 7×7</div>
+                </div>
+                <div class="decomp-card" data-decomp-stage="4">
+                  <canvas id="occlusion-canvas" width="28" height="28"></canvas>
+                  <div class="decomp-card__title">Occlusion</div>
+                  <div class="decomp-card__sub mono" id="occlusion-ms">49× map</div>
+                </div>
+              </div>
 
-                <div class="nn-graph-wrap" id="nn-graph-wrap">
-                  <canvas
-                    id="nn-graph-canvas"
-                    tabindex="0"
-                    aria-label="Interactive neural-network X-ray. Use arrow keys or WASD to navigate neurons."
-                    aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight W A S D"
-                  ></canvas>
+              <!-- HERO BAND: Level Equal-Height Side-by-Side X-Ray + UMAP Projection -->
+              <div class="xray-visual-pair">
+                <div class="xray-graph-col">
+                  <div class="subblock__label xray-graph-header">
+                    <span>Interactive 6-layer X-ray</span>
+                    <span class="mono">Click any neuron to inspect</span>
+                  </div>
+                  <div class="nn-graph-wrap" id="nn-graph-wrap">
+                    <canvas
+                      id="nn-graph-canvas"
+                      tabindex="0"
+                      aria-label="Interactive neural-network X-ray. Select any neuron and scroll the vertical focus bar to inspect adjacent neurons."
+                    ></canvas>
 
-                  <!-- Interactive Mechanistic Neuron Inspector Drawer (opens on click or keyboard selection) -->
-                  <aside
-                    class="nn-inspector"
-                    id="nn-inspector"
-                    aria-label="Neuron representation inspector"
-                    hidden
-                  >
-                    <div class="nn-ins__head">
-                      <div class="nn-ins__ident">
-                        <span class="nn-ins__swatch" id="nn-ins-swatch"></span>
-                        <span class="nn-ins__id mono" id="nn-ins-id">Conv1 · ch #0</span>
+                    <!-- Interactive Mechanistic Neuron Inspector Drawer (opens on click or keyboard selection) -->
+                    <aside
+                      class="nn-inspector"
+                      id="nn-inspector"
+                      aria-label="Neuron representation inspector"
+                      data-lenis-prevent
+                      data-lenis-prevent-wheel
+                      data-lenis-prevent-touch
+                      hidden
+                    >
+                      <div class="nn-ins__head">
+                        <div class="nn-ins__ident">
+                          <span class="nn-ins__swatch" id="nn-ins-swatch"></span>
+                          <span class="nn-ins__id mono" id="nn-ins-id">Conv1 · ch #0</span>
+                        </div>
+                        <div class="nn-ins__head-right">
+                          <span class="nn-ins__act mono" id="nn-ins-act">0%</span>
+                          <button
+                            class="nn-ins__close"
+                            id="nn-ins-close"
+                            type="button"
+                            aria-label="Close neuron inspector"
+                          >
+                            <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <line x1="18" y1="6" x2="6" y2="18" />
+                              <line x1="6" y1="6" x2="18" y2="18" />
+                            </svg>
+                          </button>
+                        </div>
                       </div>
-                      <div class="nn-ins__head-right">
-                        <span class="nn-ins__act mono" id="nn-ins-act">0%</span>
+
+                      <div class="nn-ins__specialist-note" id="nn-ins-specialist-note" hidden>
+                        Live activations from Weighted Specialist · reference kernels, prototypes, and wiring reflect the shared Base Large CNN architecture.
+                      </div>
+
+                      <div class="nn-ins__badges">
+                        <span class="nn-ins__kind" id="nn-ins-kind">Primitive feature</span>
+                        <span class="nn-ins__rf mono" id="nn-ins-rf">3×3 px</span>
+                      </div>
+
+                      <h4 class="nn-ins__title" id="nn-ins-title">—</h4>
+                      <p class="nn-ins__summary" id="nn-ins-summary"></p>
+
+                      <div class="nn-ins__section nn-ins__live-sec" id="nn-ins-live-sec">
+                        <div class="nn-ins__sec-head">
+                          <span>On your drawing</span>
+                          <span class="mono" id="nn-ins-live-meta"></span>
+                        </div>
+                        <div class="nn-ins__live-body" id="nn-ins-live-body"></div>
+                      </div>
+
+                      <div class="nn-ins__section" id="nn-ins-visuals-sec">
+                        <div class="nn-ins__sec-head">
+                          <span id="nn-ins-visuals-label">Learned reference (10k MNIST)</span>
+                          <span class="mono" id="nn-ins-visuals-meta"></span>
+                        </div>
+                        <div class="nn-ins__visuals" id="nn-ins-visuals"></div>
+                      </div>
+
+                      <div class="nn-ins__section" id="nn-ins-selectivity-sec">
+                        <div class="nn-ins__sec-head">
+                          <span id="nn-ins-selectivity-label">Digit selectivity (10k MNIST)</span>
+                          <span class="mono" id="nn-ins-active-meta"></span>
+                        </div>
+                        <div class="nn-ins__bars" id="nn-ins-bars"></div>
+                      </div>
+
+                      <div class="nn-ins__section" id="nn-ins-inputs-sec">
+                        <div class="nn-ins__sec-head">
+                          <span id="nn-ins-inputs-label">Combines features from</span>
+                          <span class="mono" id="nn-ins-inputs-meta"></span>
+                        </div>
+                        <div class="nn-ins__chips" id="nn-ins-inputs"></div>
+                      </div>
+
+                      <div class="nn-ins__section" id="nn-ins-outputs-sec">
+                        <div class="nn-ins__sec-head">
+                          <span id="nn-ins-outputs-label">Feeds into</span>
+                          <span class="mono" id="nn-ins-outputs-meta"></span>
+                        </div>
+                        <div class="nn-ins__chips" id="nn-ins-outputs"></div>
+                      </div>
+                    </aside>
+
+                    <div
+                      class="nn-neuron-rail"
+                      id="nn-neuron-rail"
+                      aria-label="Scroll vertically to shift focus between neurons in this layer"
+                      data-lenis-prevent
+                      data-lenis-prevent-wheel
+                      data-lenis-prevent-touch
+                      hidden
+                    >
+                      <div class="nn-rail__head">
+                        <span class="nn-rail__pos mono" id="nn-rail-pos">1/16</span>
+                      </div>
+                      <div class="nn-rail__viewport">
+                        <div class="nn-rail__reticle" aria-hidden="true"></div>
+                        <div
+                          class="nn-rail__scroll"
+                          id="nn-rail-scroll"
+                          data-lenis-prevent
+                          data-lenis-prevent-wheel
+                          data-lenis-prevent-touch
+                        ></div>
+                      </div>
+                      <div class="nn-rail__layers">
                         <button
-                          class="nn-ins__close"
-                          id="nn-ins-close"
+                          class="nn-rail__layer-btn"
+                          id="nn-rail-prev-layer"
                           type="button"
-                          aria-label="Close neuron inspector"
+                          aria-label="Previous layer"
+                          title="Previous layer"
                         >
-                          <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <line x1="18" y1="6" x2="6" y2="18" />
-                            <line x1="6" y1="6" x2="18" y2="18" />
-                          </svg>
+                          ‹
+                        </button>
+                        <button
+                          class="nn-rail__layer-btn"
+                          id="nn-rail-next-layer"
+                          type="button"
+                          aria-label="Next layer"
+                          title="Next layer"
+                        >
+                          ›
                         </button>
                       </div>
                     </div>
 
-                    <div class="nn-ins__specialist-note" id="nn-ins-specialist-note" hidden>
-                      Live activations from Weighted Specialist · reference kernels, prototypes, and wiring reflect the shared Base Large CNN architecture.
-                    </div>
-
-                    <div class="nn-ins__badges">
-                      <span class="nn-ins__kind" id="nn-ins-kind">Primitive feature</span>
-                      <span class="nn-ins__rf mono" id="nn-ins-rf">3×3 px</span>
-                    </div>
-
-                    <h4 class="nn-ins__title" id="nn-ins-title">—</h4>
-                    <p class="nn-ins__summary" id="nn-ins-summary"></p>
-
-                    <div class="nn-ins__section nn-ins__live-sec" id="nn-ins-live-sec">
-                      <div class="nn-ins__sec-head">
-                        <span>On your drawing</span>
-                        <span class="mono" id="nn-ins-live-meta"></span>
-                      </div>
-                      <div class="nn-ins__live-body" id="nn-ins-live-body"></div>
-                    </div>
-
-                    <div class="nn-ins__section" id="nn-ins-visuals-sec">
-                      <div class="nn-ins__sec-head">
-                        <span id="nn-ins-visuals-label">Learned reference (10k MNIST)</span>
-                        <span class="mono" id="nn-ins-visuals-meta"></span>
-                      </div>
-                      <div class="nn-ins__visuals" id="nn-ins-visuals"></div>
-                    </div>
-
-                    <div class="nn-ins__section" id="nn-ins-selectivity-sec">
-                      <div class="nn-ins__sec-head">
-                        <span id="nn-ins-selectivity-label">Digit selectivity (10k MNIST)</span>
-                        <span class="mono" id="nn-ins-active-meta"></span>
-                      </div>
-                      <div class="nn-ins__bars" id="nn-ins-bars"></div>
-                    </div>
-
-                    <div class="nn-ins__section" id="nn-ins-inputs-sec">
-                      <div class="nn-ins__sec-head">
-                        <span id="nn-ins-inputs-label">Combines features from</span>
-                        <span class="mono" id="nn-ins-inputs-meta"></span>
-                      </div>
-                      <div class="nn-ins__chips" id="nn-ins-inputs"></div>
-                    </div>
-
-                    <div class="nn-ins__section" id="nn-ins-outputs-sec">
-                      <div class="nn-ins__sec-head">
-                        <span id="nn-ins-outputs-label">Feeds into</span>
-                        <span class="mono" id="nn-ins-outputs-meta"></span>
-                      </div>
-                      <div class="nn-ins__chips" id="nn-ins-outputs"></div>
-                    </div>
-                  </aside>
-
-                  <div
-                    class="nn-controls-spot"
-                    id="nn-controls-spot"
-                    aria-label="Controls: use WASD or arrow keys to navigate neurons"
-                  >
-                    <span class="nn-controls-spot__label mono">Controls</span>
-                    <span class="nn-controls-spot__group" aria-hidden="true">
-                      <kbd class="kbd kbd--xs">W</kbd><kbd class="kbd kbd--xs">A</kbd><kbd class="kbd kbd--xs">S</kbd><kbd class="kbd kbd--xs">D</kbd>
-                    </span>
-                    <span class="nn-controls-spot__sep">or</span>
-                    <span class="nn-controls-spot__group" aria-hidden="true">
-                      <kbd class="kbd kbd--xs">↑</kbd><kbd class="kbd kbd--xs">↓</kbd><kbd class="kbd kbd--xs">←</kbd><kbd class="kbd kbd--xs">→</kbd>
-                    </span>
-                    <span class="nn-controls-spot__action">Navigate</span>
+                    <button
+                      class="nn-fullscreen-btn"
+                      id="nn-fullscreen-btn"
+                      type="button"
+                      aria-label="Open full screen neural network view"
+                      title="View full network (all hidden and output neurons)"
+                    >
+                      <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="15 3 21 3 21 9" />
+                        <polyline points="9 21 3 21 3 15" />
+                        <line x1="21" y1="3" x2="14" y2="10" />
+                        <line x1="3" y1="21" x2="10" y2="14" />
+                      </svg>
+                      <span>Full screen</span>
+                    </button>
                   </div>
-
-                  <button
-                    class="nn-fullscreen-btn"
-                    id="nn-fullscreen-btn"
-                    type="button"
-                    aria-label="Open full screen neural network view"
-                    title="View full network (all hidden and output neurons)"
-                  >
-                    <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <polyline points="15 3 21 3 21 9" />
-                      <polyline points="9 21 3 21 3 15" />
-                      <line x1="21" y1="3" x2="14" y2="10" />
-                      <line x1="3" y1="21" x2="10" y2="14" />
-                    </svg>
-                    <span>Full screen</span>
-                  </button>
-                </div>
-              </div>
-
-              <!-- RIGHT: Color-Keyed Feature Maps + Multi-Item Live UMAP Map -->
-              <div class="xray-side">
-                <div class="subblock subblock--first" id="conv1-grid-block">
-                  <div class="subblock__label">
-                    <span id="conv1-grid-title">Conv1 top-8 edge maps</span>
-                    <span class="mono" id="conv1-grid-meta">24 ch · 28×28</span>
+                  <div class="umap-legend xray-graph-legend mono">
+                    <span class="umap-chip"><i style="background:#ededed"></i>Active neuron</span>
+                    <span class="umap-chip"><i style="background:#47a8ff"></i>Winning class / focus</span>
+                    <span class="umap-chip"><i style="background:#e5484d"></i>Negative / inhibitory</span>
                   </div>
-                  <div class="xray-grid" id="conv1-grid"></div>
                 </div>
 
-                <div class="subblock" id="conv2-grid-block">
-                  <div class="subblock__label">
-                    <span id="conv2-grid-title">Conv2 top-8 pooled maps</span>
-                    <span class="mono" id="conv2-grid-meta">24 ch · 14×14</span>
-                  </div>
-                  <div class="xray-grid" id="conv2-grid"></div>
-                </div>
-
-                <div class="subblock" id="conv3-grid-block">
-                  <div class="subblock__label">
-                    <span id="conv3-grid-title">Conv3 top-8 loop maps</span>
-                    <span class="mono" id="conv3-grid-meta">48 ch · 14×14</span>
-                  </div>
-                  <div class="xray-grid" id="conv3-grid"></div>
-                </div>
-
-                <div class="subblock" id="umap-block">
+                <!-- RIGHT: Multi-Item Live UMAP Projection -->
+                <div class="subblock xray-umap-col" id="umap-block">
                   <div class="subblock__label umap-header">
                     <span id="umap-title">10,000-digit UMAP projection</span>
                     <div class="umap-header__right">
@@ -659,6 +705,22 @@
                         <button class="seg-toggle__btn is-active" type="button" data-umap-dim="2d" aria-pressed="true">2D</button>
                         <button class="seg-toggle__btn" type="button" data-umap-dim="3d" aria-pressed="false">3D</button>
                       </div>
+                      <button
+                        class="umap-fullscreen-btn"
+                        id="umap-fullscreen-btn"
+                        type="button"
+                        aria-label="Open full screen UMAP projection"
+                        aria-pressed="false"
+                        title="Toggle full screen UMAP projection"
+                      >
+                        <svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <polyline points="15 3 21 3 21 9" />
+                          <polyline points="9 21 3 21 3 15" />
+                          <line x1="21" y1="3" x2="14" y2="10" />
+                          <line x1="3" y1="21" x2="10" y2="14" />
+                        </svg>
+                        <span>Full screen</span>
+                      </button>
                     </div>
                   </div>
                   <div class="umap-wrap">
@@ -688,6 +750,33 @@
                     </div>
                   </div>
                   <div class="umap-legend mono" id="umap-legend"></div>
+                </div>
+              </div>
+
+              <!-- BOTTOM BAND: Color-Keyed Top-8 Feature Maps (3-up horizontal row on wide PC) -->
+              <div class="xray-maps-row">
+                <div class="subblock subblock--first" id="conv1-grid-block">
+                  <div class="subblock__label">
+                    <span id="conv1-grid-title">Conv1 top-8 edge maps</span>
+                    <span class="mono" id="conv1-grid-meta">24 ch · 28×28</span>
+                  </div>
+                  <div class="xray-grid" id="conv1-grid"></div>
+                </div>
+
+                <div class="subblock" id="conv2-grid-block">
+                  <div class="subblock__label">
+                    <span id="conv2-grid-title">Conv2 top-8 pooled maps</span>
+                    <span class="mono" id="conv2-grid-meta">24 ch · 14×14</span>
+                  </div>
+                  <div class="xray-grid" id="conv2-grid"></div>
+                </div>
+
+                <div class="subblock" id="conv3-grid-block">
+                  <div class="subblock__label">
+                    <span id="conv3-grid-title">Conv3 top-8 loop maps</span>
+                    <span class="mono" id="conv3-grid-meta">48 ch · 14×14</span>
+                  </div>
+                  <div class="xray-grid" id="conv3-grid"></div>
                 </div>
               </div>
             </div>
@@ -768,6 +857,47 @@
       </section>
     </main>
 
+    <div
+      class="sample-modal"
+      id="sample-list-modal"
+      hidden
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="sample-list-title"
+      data-lenis-prevent
+      data-lenis-prevent-wheel
+      data-lenis-prevent-touch
+    >
+      <div class="sample-modal__backdrop" id="sample-list-backdrop"></div>
+      <div class="sample-modal__dialog" id="sample-list-dialog">
+        <header class="sample-modal__head">
+          <div class="sample-modal__title-wrap">
+            <h3 class="sample-modal__title" id="sample-list-title">Digit list</h3>
+            <span class="sample-modal__meta mono" id="sample-list-meta">300 real 28×28 examples</span>
+          </div>
+          <div class="sample-modal__head-actions">
+            <button class="btn btn--sm btn--ghost" id="sample-list-random-btn" type="button">Random</button>
+            <button class="btn btn--sm sample-modal__close" id="sample-list-close-btn" type="button" aria-label="Close example list">
+              <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+        </header>
+        <div class="sample-modal__filters" id="sample-list-filters" role="tablist" aria-label="Filter examples by class"></div>
+        <div
+          class="sample-modal__body"
+          id="sample-list-body"
+          data-lenis-prevent
+          data-lenis-prevent-wheel
+          data-lenis-prevent-touch
+        >
+          <div class="sample-modal__grid" id="sample-list-grid"></div>
+        </div>
+      </div>
+    </div>
+
     <footer class="footer">
       <div class="footer__inner">
         <span>FeatureScope — Browser-native PyTorch to ONNX CNN bench</span>
@@ -781,10 +911,10 @@
     <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.20/dist/lenis.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
     <script src="./preprocess.js?v=fs1"></script>
-    <script src="./xray-network.js?v=fs10"></script>
+    <script src="./xray-network.js?v=fs13"></script>
     <script src="./intro-tunnel.js?v=fs5"></script>
-    <script src="./umap-3d.js?v=fs5"></script>
-    <script src="./guided-tour.js?v=fs8"></script>
-    <script src="./app.js?v=fs20"></script>
+    <script src="./umap-3d.js?v=fs7"></script>
+    <script src="./guided-tour.js?v=fs10"></script>
+    <script src="./app.js?v=fs31"></script>
   </body>
 </html>

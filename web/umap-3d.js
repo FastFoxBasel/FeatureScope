@@ -530,24 +530,12 @@
 
     function showMessage(text) {
       statusMessage = text;
+      currentUmap3d = null;
+      correctCount = 0;
+      mistakeCount = 0;
+      fallbackPoints = [];
       updateStatusBadge();
       rebuildNormSamples();
-      render();
-    }
-
-    function setSpriteData({ meta, image }) {
-      spriteMeta = meta || null;
-      spriteImg = image || null;
-      rebuildNormSamples();
-      updateStatusBadge();
-      render();
-    }
-
-    function setDisplayMode(mode) {
-      const next = mode === "images" ? "images" : "dots";
-      if (displayMode === next) return;
-      displayMode = next;
-      updateStatusBadge();
       render();
     }
 
@@ -796,6 +784,46 @@
       for (let k = 0; k < drawOrder.length; k++) {
         const m = drawOrder[k];
         const isAct = m.origIdx === liveActiveIdx;
+
+        if (displayMode === "images" && m.thumbCanvas) {
+          const sz = isAct ? clamp(68 / m.w, 22, 72) : clamp(52 / m.w, 16, 56);
+          const half = sz * 0.5;
+          const dx = m.sx - half;
+          const dy = m.sy - half;
+
+          ctx.fillStyle = isAct ? "rgba(71, 168, 255, 0.34)" : "rgba(71, 168, 255, 0.2)";
+          ctx.fillRect(dx - 3, dy - 3, sz + 6, sz + 6);
+
+          ctx.fillStyle = "#0b0b0c";
+          ctx.fillRect(dx, dy, sz, sz);
+          ctx.drawImage(m.thumbCanvas, 0, 0, 28, 28, dx, dy, sz, sz);
+
+          ctx.strokeStyle = "#47a8ff";
+          ctx.lineWidth = isAct ? 2.2 : 1.5;
+          ctx.strokeRect(dx - 0.5, dy - 0.5, sz + 1, sz + 1);
+          if (isAct) {
+            ctx.strokeStyle = "#ededed";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(dx - 2, dy - 2, sz + 4, sz + 4);
+          }
+
+          const tag = `#${m.origIdx + 1}:${m.label}`;
+          ctx.font = `${isAct ? "600" : "500"} ${isAct ? 10 : 9}px "IBM Plex Mono", monospace`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          const tw = Math.ceil(ctx.measureText(tag).width) + 8;
+          const th = isAct ? 14 : 13;
+          const ly = Math.max(th * 0.5 + 2, dy - th * 0.5 - 5);
+          ctx.fillStyle = "rgba(15, 15, 16, 0.9)";
+          ctx.fillRect(m.sx - tw * 0.5, ly - th * 0.5, tw, th);
+          ctx.strokeStyle = isAct ? "rgba(71, 168, 255, 0.85)" : "rgba(237, 237, 237, 0.45)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(m.sx - tw * 0.5 + 0.5, ly - th * 0.5 + 0.5, tw - 1, th - 1);
+          ctx.fillStyle = isAct ? "#ededed" : "#b8b8be";
+          ctx.fillText(tag, m.sx, ly + 0.5);
+          continue;
+        }
+
         const r = isAct ? 11.5 : 6;
 
         ctx.beginPath();

@@ -163,7 +163,9 @@
   let interstitialTitleEl = null;
   let interstitialSubEl = null;
   let interstitialBtn = null;
+  let interstitialCoverTimer = null;
   let interstitialFadeTimer = null;
+  let interstitialOnCovered = null;
   let interstitialOnReveal = null;
   let interstitialVisible = false;
 
@@ -417,6 +419,10 @@
   }
 
   function clearInterstitialTimers() {
+    if (interstitialCoverTimer) {
+      clearTimeout(interstitialCoverTimer);
+      interstitialCoverTimer = null;
+    }
     if (interstitialFadeTimer) {
       clearTimeout(interstitialFadeTimer);
       interstitialFadeTimer = null;
@@ -425,9 +431,16 @@
 
   function hidePhaseInterstitial({ immediate = false, triggerReveal = false } = {}) {
     clearInterstitialTimers();
+    const coveredCb = interstitialOnCovered;
     const cb = interstitialOnReveal;
+    interstitialOnCovered = null;
     interstitialOnReveal = null;
     interstitialVisible = false;
+
+    // If the user dismissed before the fade-in cover timer completed, switch behind the overlay now
+    if (triggerReveal && coveredCb) {
+      coveredCb();
+    }
 
     if (!interstitialEl) {
       if (studio && studio.syncScrollLayout) studio.syncScrollLayout({ resetTop: true });
@@ -452,9 +465,10 @@
     }, 450);
   }
 
-  function showPhaseInterstitial(step, { onReveal } = {}) {
+  function showPhaseInterstitial(step, { onCovered, onReveal } = {}) {
     clearInterstitialTimers();
     if (!interstitialEl) {
+      if (onCovered) onCovered();
       if (onReveal) onReveal();
       return;
     }
@@ -463,6 +477,7 @@
     interstitialKickerEl.textContent = `PHASE ${String(step).padStart(2, "0")} OF 0${TOTAL_STEPS}`;
     interstitialTitleEl.textContent = meta.title;
     interstitialSubEl.textContent = meta.sub;
+    interstitialOnCovered = onCovered || null;
     interstitialOnReveal = onReveal || null;
     interstitialVisible = true;
 
@@ -472,6 +487,16 @@
     // Force reflow so opacity transition starts cleanly
     void interstitialEl.offsetWidth;
     interstitialEl.classList.add("is-visible");
+
+    if (interstitialOnCovered) {
+      interstitialCoverTimer = setTimeout(() => {
+        interstitialCoverTimer = null;
+        const coveredCb = interstitialOnCovered;
+        interstitialOnCovered = null;
+        if (coveredCb) coveredCb();
+      }, 450);
+    }
+
     requestAnimationFrame(() => {
       interstitialBtn?.focus({ preventScroll: true });
     });
@@ -1078,18 +1103,29 @@
     if (studio && studio.getState().isFullscreen) {
       await studio.exitNnFullscreen();
     }
+    if (studio && studio.getState().isUmapFullscreen && studio.exitUmapFullscreen) {
+      await studio.exitUmapFullscreen();
+    }
 
     const previousStep = currentStep;
     showPhaseInterstitial(clamped, {
-      onReveal: () => {
+      onCovered: () => {
         if (!active || currentStep !== previousStep) return;
-
-        revealStep(clamped);
+        revealStep(clamped, { deferAutoStart: true });
+      },
+      onReveal: () => {
+        if (!active || currentStep !== clamped) return;
+        startStepAutoPlay(clamped);
       },
     });
   }
 
-  function revealStep(step) {
+  function startStepAutoPlay(step) {
+    if (step === 5) startDecompAuto();
+    else if (step === 6) startTraceAuto();
+  }
+
+  function revealStep(step, { deferAutoStart = false } = {}) {
     clearStepTimers();
     if (currentStep === 6 && step !== 6 && studio) {
       studio.clearNeuronSelection();
@@ -1114,7 +1150,7 @@
     }
     currentStep = step;
     renderProgressAndHeader();
-    buildStepBody(currentStep, { deferAutoStart: true });
+    buildStepBody(currentStep, { deferAutoStart });
     if (studio && studio.setLenisEnabled) studio.setLenisEnabled(true);
     if (studio && studio.syncScrollLayout) studio.syncScrollLayout({ resetTop: true });
 
@@ -1123,8 +1159,9 @@
       studio.scheduleInference(true);
     }
 
-    if (currentStep === 5) startDecompAuto();
-    else if (currentStep === 6) startTraceAuto();
+    if (!deferAutoStart) {
+      startStepAutoPlay(currentStep);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1161,6 +1198,9 @@
 
     if (studio && studio.getState().isFullscreen) {
       await studio.exitNnFullscreen();
+    }
+    if (studio && studio.getState().isUmapFullscreen && studio.exitUmapFullscreen) {
+      await studio.exitUmapFullscreen();
     }
     if (studio) {
       studio.clearNeuronSelection();
