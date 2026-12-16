@@ -291,32 +291,9 @@
       this.pulsePhase = 0;
       this.lastTime = performance.now();
       this.rafId = 0;
-      this._baseCanvas = document.createElement("canvas");
-      this._baseCtx = this._baseCanvas.getContext("2d");
-      this._baseDirty = true;
-      this._sparks = [];
-      this._isVisible = true;
 
       this._bindInteractions();
-      this._observeVisibility();
       this._startLoop();
-    }
-
-    _observeVisibility() {
-      if (typeof IntersectionObserver !== "function") return;
-      try {
-        this._visObserver = new IntersectionObserver(
-          (entries) => {
-            for (const entry of entries) {
-              this._isVisible = entry.isIntersecting;
-            }
-          },
-          { threshold: 0.01 }
-        );
-        this._visObserver.observe(this.canvas);
-      } catch (_) {
-        this._isVisible = true;
-      }
     }
 
     setArchitecture(config) {
@@ -332,14 +309,12 @@
           if (this.onSelect) this.onSelect(null);
         }
       }
-      this._baseDirty = true;
       this.draw();
     }
 
     setState(nextState) {
       // nextState: { img01, conv1Energy, conv2Energy, conv3Energy, embedding, rawEmbedding, probs, digitIdx, totalDigits, predLabel, ... }
       this.state = nextState;
-      this._baseDirty = true;
     }
 
     setExpanded(expanded) {
@@ -348,7 +323,6 @@
       this.isExpanded = next;
       this.hoverNode = null;
       this.canvas.style.cursor = "default";
-      this._baseDirty = true;
       this.draw();
     }
 
@@ -358,7 +332,6 @@
       } else {
         this.selectedNode = { layerIdx: Number(layerIdx), realIdx: Number(realIdx) };
       }
-      this._baseDirty = true;
       this.draw();
       if (notify && this.onSelect) {
         this.onSelect(this.selectedNode ? { ...this.selectedNode } : null);
@@ -469,22 +442,12 @@
     _bindInteractions() {
       this.canvas.addEventListener("pointermove", (e) => {
         const found = this._hitTest(e.clientX, e.clientY);
-        const prev = this.hoverNode;
-        const changed =
-          (found ? `${found.layerIdx}:${found.nodeIdx}` : "") !==
-          (prev ? `${prev.layerIdx}:${prev.nodeIdx}` : "");
         this.hoverNode = found;
         this.canvas.style.cursor = found ? "pointer" : "default";
-        if (changed) {
-          this._baseDirty = true;
-        }
       });
 
       this.canvas.addEventListener("pointerleave", () => {
-        if (this.hoverNode) {
-          this.hoverNode = null;
-          this._baseDirty = true;
-        }
+        this.hoverNode = null;
         this.canvas.style.cursor = "default";
       });
 
@@ -513,11 +476,8 @@
       const tick = (now) => {
         const dt = Math.min(0.05, (now - this.lastTime) / 1000);
         this.lastTime = now;
-        const hidden = typeof document !== "undefined" && document.hidden;
-        if (this._isVisible && !hidden) {
-          this.pulsePhase = (this.pulsePhase + dt * 0.78) % 1;
-          this.draw();
-        }
+        this.pulsePhase = (this.pulsePhase + dt * 0.78) % 1;
+        this.draw();
         this.rafId = requestAnimationFrame(tick);
       };
       this.rafId = requestAnimationFrame(tick);
@@ -533,61 +493,16 @@
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const targetW = Math.round(cssW * dpr);
       const targetH = Math.round(cssH * dpr);
-      let sizeChanged = false;
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
-        sizeChanged = true;
-      }
-      if (this._baseCanvas.width !== targetW || this._baseCanvas.height !== targetH) {
-        this._baseCanvas.width = targetW;
-        this._baseCanvas.height = targetH;
-        sizeChanged = true;
       }
 
-      if (this._baseDirty || sizeChanged) {
-        this._baseDirty = false;
-        this._renderBaseFrame(this._baseCtx, targetW, targetH, dpr);
-      }
-
-      ctx.drawImage(this._baseCanvas, 0, 0);
-
-      // Lightweight per-frame traveling spark pass grouped by color
-      if (this._sparks.length > 0) {
-        const byColor = new Map();
-        const phase = this.pulsePhase;
-        for (let i = 0; i < this._sparks.length; i++) {
-          const sp = this._sparks[i];
-          let arr = byColor.get(sp.colorKey);
-          if (!arr) {
-            arr = { rgb: sp.rgb, items: [] };
-            byColor.set(sp.colorKey, arr);
-          }
-          arr.items.push(sp);
-        }
-        for (const group of byColor.values()) {
-          ctx.beginPath();
-          const items = group.items;
-          for (let i = 0; i < items.length; i++) {
-            const sp = items[i];
-            const t = (phase + sp.phaseOffset) % 1;
-            const px = sp.x0 + (sp.x1 - sp.x0) * t;
-            const py = sp.y0 + (sp.y1 - sp.y0) * t;
-            ctx.moveTo(px + sp.r, py);
-            ctx.arc(px, py, sp.r, 0, Math.PI * 2);
-          }
-          ctx.fillStyle = rgbCss(group.rgb, 0.82);
-          ctx.fill();
-        }
-      }
-    }
-
-    _renderBaseFrame(ctx, W, H, dpr) {
+      const W = canvas.width;
+      const H = canvas.height;
       const expanded = this.isExpanded;
       const arch = this.arch || DEFAULT_DIGITS_ARCH;
       const specs = arch.layers;
-      const sparks = [];
-      this._sparks = sparks;
 
       ctx.fillStyle = "#0f0f10";
       ctx.fillRect(0, 0, W, H);
@@ -927,24 +842,9 @@
         ctx.lineWidth = (pairCount > 6000 ? 0.45 : 0.55) * dpr;
         ctx.stroke();
 
-        // Pass B: active colored pathways, hovered/selected neuron fan-in/fan-out, batched by quantized tier + color
+        // Pass B: active colored pathways, hovered/selected neuron fan-in/fan-out, and sparks
         const isDense = pairCount > 6000;
         const dstIncoming = st ? new Uint8Array(dstLayer.length) : null;
-        const buckets = new Map();
-        const pushEdge = (a, b, alpha, lw) => {
-          const tier = Math.max(0, Math.min(5, Math.round(alpha * 5)));
-          const qAlpha = tier === 0 ? 0.08 : tier === 1 ? 0.18 : tier === 2 ? 0.34 : tier === 3 ? 0.52 : tier === 4 ? 0.72 : 0.92;
-          const key = `${b.color[0]},${b.color[1]},${b.color[2]}:${tier}`;
-          let bkt = buckets.get(key);
-          if (!bkt) {
-            bkt = { rgb: b.color, alpha: qAlpha, lw, coords: [] };
-            buckets.set(key, bkt);
-          } else if (lw > bkt.lw) {
-            bkt.lw = lw;
-          }
-          bkt.coords.push(a.x, a.y, b.x, b.y);
-        };
-
         for (let i = 0; i < srcLayer.length; i++) {
           const a = srcLayer[i];
           const srcFocused = focusNode && focusNode.layerIdx === l && focusNode.nodeIdx === i;
@@ -976,25 +876,26 @@
             }
             if (dimmed) alpha *= 0.14;
 
-            const lw =
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.strokeStyle = rgbCss(b.color, alpha);
+            ctx.lineWidth =
               ((isDense ? 0.42 : pairCount > 1500 ? 0.48 : 0.6) +
                 strength * (isDense ? 0.95 : pairCount > 1500 ? 1.15 : 1.45) +
                 (isHighlighted ? 0.55 : 0)) *
               dpr;
-            pushEdge(a, b, alpha, lw);
+            ctx.stroke();
 
             // Traveling signal spark along strong pathways
-            if (st && strength > 0.36 && !dimmed && (i + j) % sparkStride === 0 && sparks.length < 180) {
-              sparks.push({
-                x0: a.x,
-                y0: a.y,
-                x1: b.x,
-                y1: b.y,
-                r: (1.05 + strength * 1.1) * dpr,
-                colorKey: `${b.color[0]},${b.color[1]},${b.color[2]}`,
-                rgb: b.color,
-                phaseOffset: (l * 0.19 + (i * 0.09 + j * 0.13)) % 1,
-              });
+            if (st && strength > 0.36 && !dimmed && (i + j) % sparkStride === 0) {
+              const t = (this.pulsePhase + l * 0.19 + (i * 0.09 + j * 0.13)) % 1;
+              const px = a.x + (b.x - a.x) * t;
+              const py = a.y + (b.y - a.y) * t;
+              ctx.beginPath();
+              ctx.arc(px, py, (1.05 + strength * 1.1) * dpr, 0, Math.PI * 2);
+              ctx.fillStyle = rgbCss(b.color, 0.82);
+              ctx.fill();
             }
           }
         }
@@ -1035,41 +936,28 @@
               }
               if (dimmed) alpha *= 0.14;
 
-              const lw =
+              ctx.beginPath();
+              ctx.moveTo(a.x, a.y);
+              ctx.lineTo(b.x, b.y);
+              ctx.strokeStyle = rgbCss(b.color, alpha);
+              ctx.lineWidth =
                 ((isDense ? 0.42 : pairCount > 1500 ? 0.48 : 0.6) +
                   strength * (isDense ? 0.95 : pairCount > 1500 ? 1.15 : 1.45) +
                   (isHighlighted ? 0.55 : 0)) *
                 dpr;
-              pushEdge(a, b, alpha, lw);
+              ctx.stroke();
 
-              if (strength > 0.36 && !dimmed && (srcIdx + j) % sparkStride === 0 && sparks.length < 180) {
-                sparks.push({
-                  x0: a.x,
-                  y0: a.y,
-                  x1: b.x,
-                  y1: b.y,
-                  r: (1.05 + strength * 1.1) * dpr,
-                  colorKey: `${b.color[0]},${b.color[1]},${b.color[2]}`,
-                  rgb: b.color,
-                  phaseOffset: (l * 0.19 + (srcIdx * 0.09 + j * 0.13)) % 1,
-                });
+              if (strength > 0.36 && !dimmed && (srcIdx + j) % sparkStride === 0) {
+                const t = (this.pulsePhase + l * 0.19 + (srcIdx * 0.09 + j * 0.13)) % 1;
+                const px = a.x + (b.x - a.x) * t;
+                const py = a.y + (b.y - a.y) * t;
+                ctx.beginPath();
+                ctx.arc(px, py, (1.05 + strength * 1.1) * dpr, 0, Math.PI * 2);
+                ctx.fillStyle = rgbCss(b.color, 0.82);
+                ctx.fill();
               }
             }
           }
-        }
-
-        // Flush all batched Pass B edges in a handful of stroke() calls
-        for (const bkt of buckets.values()) {
-          const coords = bkt.coords;
-          if (!coords.length) continue;
-          ctx.beginPath();
-          for (let k = 0; k < coords.length; k += 4) {
-            ctx.moveTo(coords[k], coords[k + 1]);
-            ctx.lineTo(coords[k + 2], coords[k + 3]);
-          }
-          ctx.strokeStyle = rgbCss(bkt.rgb, bkt.alpha);
-          ctx.lineWidth = bkt.lw;
-          ctx.stroke();
         }
       }
 
