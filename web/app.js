@@ -592,6 +592,7 @@ let pendingOcclusion = false;
 let ortConfigured = false;
 
 const API_STORAGE_KEY = "featurescope_api_url";
+const DEFAULT_API_URL = "https://featurescope.onrender.com";
 const apiState = {
   baseUrl: "",
   connected: false,
@@ -605,20 +606,30 @@ function normalizeApiBaseUrl(raw) {
   return String(raw || "").trim().replace(/\/+$/, "");
 }
 
+function isApiOptedOutToWasm() {
+  try {
+    return localStorage.getItem(API_STORAGE_KEY) === "wasm";
+  } catch (_) {
+    return false;
+  }
+}
+
 function resolveInitialApiUrl() {
   try {
     const params = new URLSearchParams(window.location.search || "");
     const fromQuery = params.get("api");
     if (fromQuery !== null) {
       const cleaned = normalizeApiBaseUrl(fromQuery);
-      if (cleaned) {
-        localStorage.setItem(API_STORAGE_KEY, cleaned);
-      } else {
-        localStorage.removeItem(API_STORAGE_KEY);
+      if (!cleaned || cleaned === "wasm" || cleaned === "off" || cleaned === "local") {
+        localStorage.setItem(API_STORAGE_KEY, "wasm");
+        return "";
       }
+      localStorage.setItem(API_STORAGE_KEY, cleaned);
       return cleaned;
     }
-    const fromStorage = normalizeApiBaseUrl(localStorage.getItem(API_STORAGE_KEY));
+    const stored = localStorage.getItem(API_STORAGE_KEY);
+    if (stored === "wasm") return "";
+    const fromStorage = normalizeApiBaseUrl(stored);
     if (fromStorage) return fromStorage;
   } catch (_) {
     // ignore storage errors
@@ -626,7 +637,14 @@ function resolveInitialApiUrl() {
   if (typeof window.FEATURESCOPE_API_URL === "string" && window.FEATURESCOPE_API_URL.trim()) {
     return normalizeApiBaseUrl(window.FEATURESCOPE_API_URL);
   }
-  return "";
+  const host = (window.location && window.location.hostname) || "";
+  if (host === "localhost" || host === "127.0.0.1" || host === "") {
+    return "";
+  }
+  if (host === "featurescope.onrender.com") {
+    return "";
+  }
+  return DEFAULT_API_URL;
 }
 
 function float32ToBase64(f32) {
@@ -650,6 +668,13 @@ function base64ToFloat32(b64) {
 }
 
 async function probeBackendApi(explicitUrl = null) {
+  if (explicitUrl === null && isApiOptedOutToWasm()) {
+    apiState.baseUrl = "";
+    apiState.checked = true;
+    apiState.connected = false;
+    apiState.health = null;
+    return false;
+  }
   if (explicitUrl === null && apiState.probePromise) return apiState.probePromise;
   const targetUrl =
     explicitUrl !== null ? normalizeApiBaseUrl(explicitUrl) : normalizeApiBaseUrl(apiState.baseUrl || resolveInitialApiUrl());
@@ -661,10 +686,12 @@ async function probeBackendApi(explicitUrl = null) {
     return false;
   }
 
+  const timeoutMs = explicitUrl !== null ? 8000 : 2000;
+
   const runProbe = (async () => {
     const healthEndpoint = targetUrl ? `${targetUrl}/api/health` : "./api/health";
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), 1200) : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
     try {
       const res = await fetch(healthEndpoint, {
         method: "GET",
@@ -6572,7 +6599,7 @@ function openServerModal() {
   if (!serverModalEl) return;
   setTopbarMenuOpen(false);
   if (serverUrlInputEl) {
-    serverUrlInputEl.value = apiState.baseUrl || "";
+    serverUrlInputEl.value = apiState.baseUrl || (isApiOptedOutToWasm() ? "" : DEFAULT_API_URL);
   }
   refreshServerModalReadout();
   serverModalEl.hidden = false;
@@ -6650,7 +6677,7 @@ serverWasmBtn?.addEventListener("click", async () => {
   apiState.connected = false;
   apiState.health = null;
   try {
-    localStorage.removeItem(API_STORAGE_KEY);
+    localStorage.setItem(API_STORAGE_KEY, "wasm");
   } catch (_) {
     // ignore
   }
