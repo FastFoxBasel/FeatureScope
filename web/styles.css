@@ -510,6 +510,20 @@ code {
   color: var(--muted);
   white-space: nowrap;
   flex-shrink: 0;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  transition:
+    color var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.status-readout:hover {
+  color: var(--text);
+  background-color: var(--bg-raised);
+  border-color: var(--border-strong);
 }
 
 .status-readout__dot {
@@ -655,6 +669,48 @@ code {
   font-size: 12px;
   line-height: 16px;
   color: var(--muted);
+}
+
+.metric-card__delta {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 12.5px;
+  line-height: 1;
+  font-weight: 500;
+  color: var(--ok);
+  vertical-align: middle;
+}
+
+.metric-shift-list {
+  display: grid;
+  gap: 3px;
+  margin-top: 2px;
+}
+
+.metric-shift-row {
+  display: grid;
+  grid-template-columns: 52px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-shift-name {
+  color: var(--text-secondary);
+}
+
+.metric-shift-pair {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.metric-shift-delta {
+  color: var(--ok);
+  font-weight: 500;
+  text-align: right;
+  white-space: nowrap;
 }
 
 /* ==========================================================================
@@ -2939,11 +2995,25 @@ body.umap-fullscreen-open {
 }
 
 @media (max-width: 1120px), (orientation: portrait) {
+  .topbar__left {
+    flex-shrink: 0;
+  }
   .mode-switch--topbar {
     display: none;
   }
   .topbar__menu-btn {
     display: inline-flex;
+  }
+  .status-readout {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .status-readout > span:last-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .topbar__links {
     display: none;
@@ -3091,15 +3161,20 @@ body.umap-fullscreen-open {
   }
   .topbar__inner {
     padding: 0 12px;
-    gap: 8px;
+    gap: 6px;
   }
   .topbar__left {
     gap: 8px;
-    min-width: 0;
+    flex-shrink: 0;
   }
   .brand {
     font-size: 14px;
     gap: 7px;
+  }
+  .topbar__menu-btn {
+    padding: 0 9px;
+    gap: 5px;
+    font-size: 12.5px;
   }
   .topbar__links {
     top: 52px;
@@ -3111,6 +3186,7 @@ body.umap-fullscreen-open {
     font-size: 11px;
     gap: 6px;
     white-space: nowrap;
+    flex-shrink: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -3172,6 +3248,95 @@ body.umap-fullscreen-open {
     gap: 6px 10px;
     font-size: 11px;
   }
+}
+
+@media (max-width: 480px) {
+  #model-status-text {
+    display: none;
+  }
+  .status-readout {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background-color: var(--bg-deep);
+    border: 1px solid var(--border);
+  }
+}
+
+/* ==========================================================================
+   Backend Server Modal
+   ========================================================================== */
+.server-modal__dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+}
+
+.server-modal__body {
+  padding: 16px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.server-modal__desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.server-modal__label {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.server-modal__input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-deep);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.server-modal__input:focus {
+  outline: none;
+  border-color: var(--accent-border);
+}
+
+.server-modal__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.server-modal__status {
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background-color: var(--bg-deep);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.server-modal__status.is-ok {
+  border-color: rgba(76, 195, 138, 0.4);
+  color: var(--ok);
+}
+
+.server-modal__status.is-err {
+  border-color: rgba(229, 72, 77, 0.4);
+  color: var(--danger);
 }
 
 @media (max-width: 600px), (pointer: coarse) {

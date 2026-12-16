@@ -212,6 +212,8 @@ const MODE_CONFIGS = {
       umap3d: "./models/umap3d_digits.json?v=fs1",
       umapSpritesJson: "./models/umap_sprites_digits.json?v=fs3",
       umapSpritesImg: "./models/umap_sprites_digits.png?v=fs3",
+      umapDenseJson: "./models/umap_dense_digits.json?v=fs1",
+      umapDenseImg: "./models/umap_dense_digits.png?v=fs1",
     },
     normalizeInput: true,
     eraseValue: NORM_BLACK,
@@ -234,6 +236,7 @@ const MODE_CONFIGS = {
       accMeta: "Baseline vs. Hardened",
       extraLabel: "Freehand benchmark",
       extraVal: "41.2% → 85.2%",
+      extraDelta: "+44.0%",
       extraMeta: "300 real-world samples",
       atlasMeta: "Parametric UMAP",
     },
@@ -288,6 +291,8 @@ const MODE_CONFIGS = {
       umap3d: "./models/umap3d_fashion.json?v=fs1",
       umapSpritesJson: "./models/umap_sprites_fashion.json?v=fs3",
       umapSpritesImg: "./models/umap_sprites_fashion.png?v=fs3",
+      umapDenseJson: "./models/umap_dense_fashion.json?v=fs1",
+      umapDenseImg: "./models/umap_dense_fashion.png?v=fs1",
     },
     normalizeInput: false, // RAW [0.0, 1.0] float32 — NO mean/std normalization!
     eraseValue: 0.0,
@@ -301,7 +306,7 @@ const MODE_CONFIGS = {
     conv2Size: 14,
     conv3Size: 7,
     fc1SpatialSize: 3,
-    defaultAccText: "84.32% / 93.11%",
+    defaultAccText: "84.32% / 93.15%",
     hero: {
       title: "Inspect Fashion-MNIST CNNs & cascade routing live",
       subHtml:
@@ -309,7 +314,7 @@ const MODE_CONFIGS = {
       accLabel: "Fashion-MNIST accuracy",
       accMeta: "TinyVGG vs. Weighted Cascade",
       extraLabel: "Cascade specialist gate",
-      extraVal: "T-shirt · Coat · Shirt",
+      extraVal: "70.6% → 86.6%",
       extraMeta: "Weighted 3-class specialist",
       atlasMeta: "256-d Parametric UMAP",
     },
@@ -365,6 +370,11 @@ function createModeState() {
     umapSpritesMeta: null,
     umapSpritesImg: null,
     umapSpritesPromise: null,
+    umapDenseMeta: null,
+    umapDenseImg: null,
+    umapDensePromise: null,
+    umapDenseImagesCanvas: null,
+    umapDenseImagesSize: null,
     sampleCursor: 0,
   };
 }
@@ -581,15 +591,190 @@ let pendingInference = false;
 let pendingOcclusion = false;
 let ortConfigured = false;
 
+const API_STORAGE_KEY = "featurescope_api_url";
+const apiState = {
+  baseUrl: "",
+  connected: false,
+  health: null,
+  checked: false,
+  probePromise: null,
+  lastMs: null,
+};
+
+function normalizeApiBaseUrl(raw) {
+  return String(raw || "").trim().replace(/\/+$/, "");
+}
+
+function resolveInitialApiUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search || "");
+    const fromQuery = params.get("api");
+    if (fromQuery !== null) {
+      const cleaned = normalizeApiBaseUrl(fromQuery);
+      if (cleaned) {
+        localStorage.setItem(API_STORAGE_KEY, cleaned);
+      } else {
+        localStorage.removeItem(API_STORAGE_KEY);
+      }
+      return cleaned;
+    }
+    const fromStorage = normalizeApiBaseUrl(localStorage.getItem(API_STORAGE_KEY));
+    if (fromStorage) return fromStorage;
+  } catch (_) {
+    // ignore storage errors
+  }
+  if (typeof window.FEATURESCOPE_API_URL === "string" && window.FEATURESCOPE_API_URL.trim()) {
+    return normalizeApiBaseUrl(window.FEATURESCOPE_API_URL);
+  }
+  return "";
+}
+
+function float32ToBase64(f32) {
+  const bytes = new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength);
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + chunk, bytes.length)));
+  }
+  return btoa(bin);
+}
+
+function base64ToFloat32(b64) {
+  if (!b64) return null;
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return new Float32Array(bytes.buffer);
+}
+
+async function probeBackendApi(explicitUrl = null) {
+  if (explicitUrl === null && apiState.probePromise) return apiState.probePromise;
+  const targetUrl =
+    explicitUrl !== null ? normalizeApiBaseUrl(explicitUrl) : normalizeApiBaseUrl(apiState.baseUrl || resolveInitialApiUrl());
+
+  if (window.location.protocol === "file:" && !targetUrl) {
+    apiState.checked = true;
+    apiState.connected = false;
+    apiState.health = null;
+    return false;
+  }
+
+  const runProbe = (async () => {
+    const healthEndpoint = targetUrl ? `${targetUrl}/api/health` : "./api/health";
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 1200) : null;
+    try {
+      const res = await fetch(healthEndpoint, {
+        method: "GET",
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data || data.status !== "ok") throw new Error("Unexpected /api/health payload");
+      apiState.baseUrl = targetUrl;
+      apiState.connected = true;
+      apiState.health = data;
+      apiState.checked = true;
+      return true;
+    } catch (_) {
+      if (explicitUrl !== null) {
+        apiState.connected = false;
+        apiState.health = null;
+      } else if (!targetUrl) {
+        apiState.connected = false;
+        apiState.health = null;
+      } else {
+        apiState.connected = false;
+        apiState.health = null;
+      }
+      apiState.checked = true;
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+      apiState.probePromise = null;
+    }
+  })();
+
+  if (explicitUrl === null) apiState.probePromise = runProbe;
+  return runProbe;
+}
+
+async function ensureWasmSessionsForMode(mode) {
+  const st = modeStore[mode];
+  const c = MODE_CONFIGS[mode];
+  if (!st || !c) return;
+  if (st.baseSession && st.hardSession) return;
+  if (!ortConfigured && typeof ort !== "undefined") {
+    ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
+    ort.env.wasm.numThreads = 1;
+    ortConfigured = true;
+  }
+  if (!st.baseSession && typeof ort !== "undefined") {
+    try {
+      st.baseSession = await ort.InferenceSession.create(c.urls.baseline, {
+        executionProviders: ["wasm"],
+      });
+    } catch (err) {
+      console.error(`Failed to load ${c.urls.baseline}:`, err);
+    }
+  }
+  if (!st.hardSession && typeof ort !== "undefined") {
+    try {
+      const res = await fetch(c.urls.hardened, { method: "HEAD" });
+      if (res.ok) {
+        st.hardSession = await ort.InferenceSession.create(c.urls.hardened, {
+          executionProviders: ["wasm"],
+        });
+      }
+    } catch (err) {
+      console.error(`Failed to load ${c.urls.hardened}:`, err);
+    }
+  }
+}
+
+async function callBackendInfer(mode, batchData, N) {
+  const endpoint = apiState.baseUrl ? `${apiState.baseUrl}/api/infer` : "./api/infer";
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      mode,
+      batch: N,
+      input_b64: float32ToBase64(batchData),
+    }),
+  });
+  if (!res.ok) throw new Error(`Backend /api/infer HTTP ${res.status}`);
+  return res.json();
+}
+
+async function callBackendOcclusion(mode, normTensor, targetClass, baseWinProb) {
+  const endpoint = apiState.baseUrl ? `${apiState.baseUrl}/api/occlusion` : "./api/occlusion";
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      mode,
+      input_b64: float32ToBase64(normTensor),
+      target_class: targetClass,
+      base_win_prob: baseWinProb,
+    }),
+  });
+  if (!res.ok) throw new Error(`Backend /api/occlusion HTTP ${res.status}`);
+  return res.json();
+}
+
 const statusPillEl = document.getElementById("model-status");
 const statusTextEl = document.getElementById("model-status-text");
+const footerEngineBadgeEl = document.getElementById("footer-engine-badge");
 
 function updateStatusIndicator() {
   const st = store();
   const c = cfg();
   statusPillEl.classList.remove("is-ready", "is-error");
 
-  if (window.location.protocol === "file:") {
+  if (window.location.protocol === "file:" && !apiState.connected) {
     statusPillEl.classList.add("is-error");
     statusTextEl.textContent = "Serve via http.server";
     return;
@@ -599,6 +784,19 @@ function updateStatusIndicator() {
     statusTextEl.textContent =
       activeMode === "fashion" ? "Loading Fashion models…" : "Loading models…";
     return;
+  }
+
+  if (apiState.connected) {
+    statusPillEl.classList.add("is-ready");
+    statusTextEl.textContent = `${c.datasetShort} ready · FastAPI`;
+    if (footerEngineBadgeEl) {
+      footerEngineBadgeEl.textContent = "FastAPI Server · Native ONNX + WASM fallback";
+    }
+    return;
+  }
+
+  if (footerEngineBadgeEl) {
+    footerEngineBadgeEl.textContent = "Client-side WASM · Zero servers";
   }
 
   if (st.baseSession && st.hardSession) {
@@ -654,43 +852,29 @@ async function ensureModeLoaded(mode) {
   if (st.loaded) return st;
   if (st.loadingPromise) return st.loadingPromise;
 
-  if (window.location.protocol === "file:") {
-    if (activeMode === mode) updateStatusIndicator();
-    return st;
-  }
-
-  if (!ortConfigured && typeof ort !== "undefined") {
-    ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
-    ort.env.wasm.numThreads = 1;
-    ortConfigured = true;
-  }
-
   const c = MODE_CONFIGS[mode];
 
   st.loadingPromise = (async () => {
     if (activeMode === mode) updateStatusIndicator();
 
+    // Probe FastAPI native-ONNX backend on first load (no-op if already checked)
+    if (!apiState.checked) {
+      await probeBackendApi(null);
+    }
+
+    if (window.location.protocol === "file:" && !apiState.connected) {
+      st.loadingPromise = null;
+      if (activeMode === mode) updateStatusIndicator();
+      return st;
+    }
+
     // Start 2D & 3D UMAP atlases immediately in parallel so 3D embedding is always ready without waiting for ONNX or drawing
     const atlasTask = ensureAtlasLoaded(mode);
     ensureUmap3dLoaded(mode);
 
-    try {
-      st.baseSession = await ort.InferenceSession.create(c.urls.baseline, {
-        executionProviders: ["wasm"],
-      });
-    } catch (err) {
-      console.error(`Failed to load ${c.urls.baseline}:`, err);
-    }
-
-    try {
-      const res = await fetch(c.urls.hardened, { method: "HEAD" });
-      if (res.ok) {
-        st.hardSession = await ort.InferenceSession.create(c.urls.hardened, {
-          executionProviders: ["wasm"],
-        });
-      }
-    } catch (err) {
-      console.error(`Failed to load ${c.urls.hardened}:`, err);
+    // Only download browser WASM ONNX sessions if FastAPI backend is not connected
+    if (!apiState.connected) {
+      await ensureWasmSessionsForMode(mode);
     }
 
     await atlasTask;
@@ -725,9 +909,8 @@ async function ensureModeLoaded(mode) {
       if (hasInk) {
         scheduleInference(true);
       } else {
-        document.getElementById("hard-conf").textContent = st.hardSession
-          ? "Confidence: —"
-          : "Waiting for model";
+        document.getElementById("hard-conf").textContent =
+          apiState.connected || st.hardSession ? "Confidence: —" : "Waiting for model";
       }
     }
     return st;
@@ -1449,57 +1632,82 @@ function selectActiveItem(idx, withOcclusion = true) {
 async function runBatchedOcclusion(img01, normTensor, targetClass, baseWinProb, modeAtStart) {
   const st = modeStore[modeAtStart];
   const c = MODE_CONFIGS[modeAtStart];
-  const activeSession = st.hardSession || st.baseSession;
-  if (!activeSession) return;
 
   const GRID = 7;
   const PATCH = 4;
   const N = GRID * GRID; // 49 patches
-  const batch = new Float32Array(N * 784);
-  const eraseVal = c.eraseValue; // NORM_BLACK (-0.4242) in Digits, 0.0 in Fashion!
+  let ms = 0;
+  let grid7 = null;
 
-  for (let p = 0; p < N; p++) {
-    const gy = Math.floor(p / GRID);
-    const gx = p % GRID;
-    const offset = p * 784;
-    batch.set(normTensor, offset);
-    for (let py = gy * PATCH; py < (gy + 1) * PATCH; py++) {
-      for (let px = gx * PATCH; px < (gx + 1) * PATCH; px++) {
-        batch[offset + py * 28 + px] = eraseVal;
+  if (apiState.connected) {
+    try {
+      const t0 = performance.now();
+      const resp = await callBackendOcclusion(modeAtStart, normTensor, targetClass, baseWinProb);
+      ms = typeof resp.ms === "number" ? resp.ms : performance.now() - t0;
+      if (activeMode !== modeAtStart) return;
+      if (Array.isArray(resp.grid7) && resp.grid7.length === N) {
+        grid7 = new Float32Array(resp.grid7);
       }
+    } catch (err) {
+      console.warn("FastAPI occlusion failed, falling back to browser WASM:", err);
+      apiState.connected = false;
+      updateStatusIndicator();
+      await ensureWasmSessionsForMode(modeAtStart);
     }
   }
 
-  const t0 = performance.now();
-  const input = new ort.Tensor("float32", batch, [N, 1, 28, 28]);
-  const outputs = st.hardSession
-    ? await activeSession.run({ [activeSession.inputNames[0]]: input }, ["calibrated_probs"])
-    : await activeSession.run({ [activeSession.inputNames[0]]: input });
-  const ms = performance.now() - t0;
+  if (!grid7) {
+    const activeSession = st.hardSession || st.baseSession;
+    if (!activeSession) return;
 
-  // Discard stale occlusion result if the user switched modes mid-flight
-  if (activeMode !== modeAtStart) return;
+    const batch = new Float32Array(N * 784);
+    const eraseVal = c.eraseValue; // NORM_BLACK (-0.4242) in Digits, 0.0 in Fashion!
+
+    for (let p = 0; p < N; p++) {
+      const gy = Math.floor(p / GRID);
+      const gx = p % GRID;
+      const offset = p * 784;
+      batch.set(normTensor, offset);
+      for (let py = gy * PATCH; py < (gy + 1) * PATCH; py++) {
+        for (let px = gx * PATCH; px < (gx + 1) * PATCH; px++) {
+          batch[offset + py * 28 + px] = eraseVal;
+        }
+      }
+    }
+
+    const t0 = performance.now();
+    const input = new ort.Tensor("float32", batch, [N, 1, 28, 28]);
+    const outputs = st.hardSession
+      ? await activeSession.run({ [activeSession.inputNames[0]]: input }, ["calibrated_probs"])
+      : await activeSession.run({ [activeSession.inputNames[0]]: input });
+    ms = performance.now() - t0;
+
+    // Discard stale occlusion result if the user switched modes mid-flight
+    if (activeMode !== modeAtStart) return;
+
+    const probsData = st.hardSession
+      ? outputs.calibrated_probs.data
+      : (() => {
+          const logits = outputs[activeSession.outputNames[0]].data;
+          const allP = new Float32Array(N * 10);
+          for (let i = 0; i < N; i++) {
+            allP.set(softmax(logits, i * 10, 10), i * 10);
+          }
+          return allP;
+        })();
+
+    // Importance = how much erasing patch drops winning class probability
+    grid7 = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      grid7[i] = baseWinProb - probsData[i * 10 + targetClass];
+    }
+  }
 
   document.getElementById("occlusion-ms").textContent = `${ms.toFixed(1)} ms (49×)`;
 
-  const probsData = st.hardSession
-    ? outputs.calibrated_probs.data
-    : (() => {
-        const logits = outputs[activeSession.outputNames[0]].data;
-        const allP = new Float32Array(N * 10);
-        for (let i = 0; i < N; i++) {
-          allP.set(softmax(logits, i * 10, 10), i * 10);
-        }
-        return allP;
-      })();
-
-  // Importance = how much erasing patch drops winning class probability
-  const grid7 = new Float32Array(N);
   let maxAbs = 1e-4;
   for (let i = 0; i < N; i++) {
-    const drop = baseWinProb - probsData[i * 10 + targetClass];
-    grid7[i] = drop;
-    if (Math.abs(drop) > maxAbs) maxAbs = Math.abs(drop);
+    if (Math.abs(grid7[i]) > maxAbs) maxAbs = Math.abs(grid7[i]);
   }
 
   // Bilinearly upsample 7x7 -> 28x28 and mask onto the drawn item
@@ -1540,7 +1748,7 @@ async function scheduleInference(withOcclusion = false) {
   const st = modeStore[modeAtStart];
   const c = MODE_CONFIGS[modeAtStart];
 
-  if (!hasInk || (!st.baseSession && !st.hardSession)) return;
+  if (!hasInk || (!apiState.connected && !st.baseSession && !st.hardSession)) return;
   if (isInferring) {
     pendingInference = true;
     pendingOcclusion = pendingOcclusion || withOcclusion;
@@ -1586,8 +1794,6 @@ async function scheduleInference(withOcclusion = false) {
       batchData.set(processed[i].norm, i * 784);
     }
 
-    const inputTensor = new ort.Tensor("float32", batchData, [N, 1, 28, 28]);
-
     let baseProbsAll = null;
     let hardProbsAll = null;
     let umapXYAll = null;
@@ -1611,78 +1817,156 @@ async function scheduleInference(withOcclusion = false) {
     let specConv3EnergyAll = null;
     let specEmbeddingAll = null;
     let totalMs = 0;
+    let usedBackend = false;
 
     const isFashion = modeAtStart === "fashion";
 
-    // 1. Run Baseline model across all N items
-    if (st.baseSession) {
-      const t0 = performance.now();
-      const baseOut = await st.baseSession.run({ [st.baseSession.inputNames[0]]: inputTensor });
-      const bMs = performance.now() - t0;
-      totalMs += bMs;
+    if (apiState.connected) {
+      try {
+        const resp = await callBackendInfer(modeAtStart, batchData, N);
+        if (activeMode !== modeAtStart) return;
+        usedBackend = true;
 
-      if (activeMode !== modeAtStart) return;
+        const bMs = typeof resp.base_ms === "number" ? resp.base_ms : 0;
+        const hMs = typeof resp.hard_ms === "number" ? resp.hard_ms : 0;
+        totalMs = bMs + hMs;
 
-      const logits = baseOut[st.baseSession.outputNames[0]].data;
-      baseProbsAll = [];
-      const baseTokens = [];
-      for (let i = 0; i < N; i++) {
-        const p = softmax(logits, i * 10, 10);
-        baseProbsAll.push(p);
-        const top = argmax(p);
-        baseTokens.push(isFashion ? getClassName(top, modeAtStart) : String(top));
+        if (resp.baseline_logits_b64) {
+          const logits = base64ToFloat32(resp.baseline_logits_b64);
+          baseProbsAll = [];
+          const baseTokens = [];
+          for (let i = 0; i < N; i++) {
+            const p = softmax(logits, i * 10, 10);
+            baseProbsAll.push(p);
+            const top = argmax(p);
+            baseTokens.push(isFashion ? getClassName(top, modeAtStart) : String(top));
+          }
+          const decBaseEl = document.getElementById("decoded-base");
+          decBaseEl.classList.toggle("is-fashion-text", isFashion);
+          decBaseEl.textContent = isFashion ? baseTokens.join(" · ") : baseTokens.join("");
+          document.getElementById("base-ms").textContent = `${bMs.toFixed(1)} ms`;
+        }
+
+        const outMap = resp.outputs || {};
+        if (outMap.calibrated_probs) {
+          const calProbs = base64ToFloat32(outMap.calibrated_probs);
+          umapXYAll = base64ToFloat32(outMap.umap_xy);
+          conv1All = base64ToFloat32(outMap.conv1_top8);
+          conv2All = base64ToFloat32(outMap.conv2_top8);
+          conv3All = base64ToFloat32(outMap.conv3_top8);
+          conv1EnergyAll = base64ToFloat32(outMap.conv1_energy);
+          conv2EnergyAll = base64ToFloat32(outMap.conv2_energy);
+          conv3EnergyAll = base64ToFloat32(outMap.conv3_energy);
+          embeddingAll = base64ToFloat32(outMap.embedding);
+          conv1MapsAll = base64ToFloat32(outMap.conv1_maps);
+          conv2MapsAll = base64ToFloat32(outMap.conv2_maps);
+          conv3MapsAll = base64ToFloat32(outMap.conv3_maps);
+          fc1SpatialAll = base64ToFloat32(outMap.fc1_spatial);
+
+          fashionBaseProbsAll = base64ToFloat32(outMap.base_probs);
+          specialistProbsAll = base64ToFloat32(outMap.specialist_probs);
+          cascadeRoutedAll = base64ToFloat32(outMap.cascade_routed);
+          specConv1EnergyAll = base64ToFloat32(outMap.spec_conv1_energy);
+          specConv2EnergyAll = base64ToFloat32(outMap.spec_conv2_energy);
+          specConv3EnergyAll = base64ToFloat32(outMap.spec_conv3_energy);
+          specEmbeddingAll = base64ToFloat32(outMap.spec_embedding);
+
+          hardProbsAll = [];
+          const hardTokens = [];
+          for (let i = 0; i < N; i++) {
+            const slice = calProbs.subarray(i * 10, i * 10 + 10);
+            hardProbsAll.push(slice);
+            const top = argmax(slice);
+            hardTokens.push(isFashion ? getClassName(top, modeAtStart) : String(top));
+          }
+
+          const decHardEl = document.getElementById("decoded-hard");
+          decHardEl.classList.toggle("is-fashion-text", isFashion);
+          decHardEl.textContent = isFashion ? hardTokens.join(" · ") : hardTokens.join("");
+          document.getElementById("hard-ms").textContent = `${hMs.toFixed(1)} ms`;
+        }
+      } catch (err) {
+        console.warn("FastAPI inference failed, falling back to browser WASM:", err);
+        apiState.connected = false;
+        updateStatusIndicator();
+        await ensureWasmSessionsForMode(modeAtStart);
+        if (activeMode !== modeAtStart) return;
       }
-      const decBaseEl = document.getElementById("decoded-base");
-      decBaseEl.classList.toggle("is-fashion-text", isFashion);
-      decBaseEl.textContent = isFashion ? baseTokens.join(" · ") : baseTokens.join("");
-      document.getElementById("base-ms").textContent = `${bMs.toFixed(1)} ms`;
     }
 
-    // 2. Run Hardened / Fashion Cascade GlassBox ONNX across all N items
-    if (st.hardSession) {
-      const t0 = performance.now();
-      const hOut = await st.hardSession.run({ [st.hardSession.inputNames[0]]: inputTensor });
-      const hMs = performance.now() - t0;
-      totalMs += hMs;
+    if (!usedBackend) {
+      const inputTensor = new ort.Tensor("float32", batchData, [N, 1, 28, 28]);
 
-      if (activeMode !== modeAtStart) return;
+      // 1. Run Baseline model across all N items
+      if (st.baseSession) {
+        const t0 = performance.now();
+        const baseOut = await st.baseSession.run({ [st.baseSession.inputNames[0]]: inputTensor });
+        const bMs = performance.now() - t0;
+        totalMs += bMs;
 
-      const calProbs = hOut.calibrated_probs.data;
-      umapXYAll = hOut.umap_xy.data;
-      conv1All = hOut.conv1_top8.data;
-      conv2All = hOut.conv2_top8.data;
-      conv3All = hOut.conv3_top8 ? hOut.conv3_top8.data : null;
-      conv1EnergyAll = hOut.conv1_energy ? hOut.conv1_energy.data : null;
-      conv2EnergyAll = hOut.conv2_energy ? hOut.conv2_energy.data : null;
-      conv3EnergyAll = hOut.conv3_energy ? hOut.conv3_energy.data : null;
-      embeddingAll = hOut.embedding ? hOut.embedding.data : null;
-      conv1MapsAll = hOut.conv1_maps ? hOut.conv1_maps.data : null;
-      conv2MapsAll = hOut.conv2_maps ? hOut.conv2_maps.data : null;
-      conv3MapsAll = hOut.conv3_maps ? hOut.conv3_maps.data : null;
-      fc1SpatialAll = hOut.fc1_spatial ? hOut.fc1_spatial.data : null;
+        if (activeMode !== modeAtStart) return;
 
-      // Fashion-only cascade outputs
-      fashionBaseProbsAll = hOut.base_probs ? hOut.base_probs.data : null;
-      specialistProbsAll = hOut.specialist_probs ? hOut.specialist_probs.data : null;
-      cascadeRoutedAll = hOut.cascade_routed ? hOut.cascade_routed.data : null;
-      specConv1EnergyAll = hOut.spec_conv1_energy ? hOut.spec_conv1_energy.data : null;
-      specConv2EnergyAll = hOut.spec_conv2_energy ? hOut.spec_conv2_energy.data : null;
-      specConv3EnergyAll = hOut.spec_conv3_energy ? hOut.spec_conv3_energy.data : null;
-      specEmbeddingAll = hOut.spec_embedding ? hOut.spec_embedding.data : null;
-
-      hardProbsAll = [];
-      const hardTokens = [];
-      for (let i = 0; i < N; i++) {
-        const slice = calProbs.subarray(i * 10, i * 10 + 10);
-        hardProbsAll.push(slice);
-        const top = argmax(slice);
-        hardTokens.push(isFashion ? getClassName(top, modeAtStart) : String(top));
+        const logits = baseOut[st.baseSession.outputNames[0]].data;
+        baseProbsAll = [];
+        const baseTokens = [];
+        for (let i = 0; i < N; i++) {
+          const p = softmax(logits, i * 10, 10);
+          baseProbsAll.push(p);
+          const top = argmax(p);
+          baseTokens.push(isFashion ? getClassName(top, modeAtStart) : String(top));
+        }
+        const decBaseEl = document.getElementById("decoded-base");
+        decBaseEl.classList.toggle("is-fashion-text", isFashion);
+        decBaseEl.textContent = isFashion ? baseTokens.join(" · ") : baseTokens.join("");
+        document.getElementById("base-ms").textContent = `${bMs.toFixed(1)} ms`;
       }
 
-      const decHardEl = document.getElementById("decoded-hard");
-      decHardEl.classList.toggle("is-fashion-text", isFashion);
-      decHardEl.textContent = isFashion ? hardTokens.join(" · ") : hardTokens.join("");
-      document.getElementById("hard-ms").textContent = `${hMs.toFixed(1)} ms`;
+      // 2. Run Hardened / Fashion Cascade GlassBox ONNX across all N items
+      if (st.hardSession) {
+        const t0 = performance.now();
+        const hOut = await st.hardSession.run({ [st.hardSession.inputNames[0]]: inputTensor });
+        const hMs = performance.now() - t0;
+        totalMs += hMs;
+
+        if (activeMode !== modeAtStart) return;
+
+        const calProbs = hOut.calibrated_probs.data;
+        umapXYAll = hOut.umap_xy.data;
+        conv1All = hOut.conv1_top8.data;
+        conv2All = hOut.conv2_top8.data;
+        conv3All = hOut.conv3_top8 ? hOut.conv3_top8.data : null;
+        conv1EnergyAll = hOut.conv1_energy ? hOut.conv1_energy.data : null;
+        conv2EnergyAll = hOut.conv2_energy ? hOut.conv2_energy.data : null;
+        conv3EnergyAll = hOut.conv3_energy ? hOut.conv3_energy.data : null;
+        embeddingAll = hOut.embedding ? hOut.embedding.data : null;
+        conv1MapsAll = hOut.conv1_maps ? hOut.conv1_maps.data : null;
+        conv2MapsAll = hOut.conv2_maps ? hOut.conv2_maps.data : null;
+        conv3MapsAll = hOut.conv3_maps ? hOut.conv3_maps.data : null;
+        fc1SpatialAll = hOut.fc1_spatial ? hOut.fc1_spatial.data : null;
+
+        // Fashion-only cascade outputs
+        fashionBaseProbsAll = hOut.base_probs ? hOut.base_probs.data : null;
+        specialistProbsAll = hOut.specialist_probs ? hOut.specialist_probs.data : null;
+        cascadeRoutedAll = hOut.cascade_routed ? hOut.cascade_routed.data : null;
+        specConv1EnergyAll = hOut.spec_conv1_energy ? hOut.spec_conv1_energy.data : null;
+        specConv2EnergyAll = hOut.spec_conv2_energy ? hOut.spec_conv2_energy.data : null;
+        specConv3EnergyAll = hOut.spec_conv3_energy ? hOut.spec_conv3_energy.data : null;
+        specEmbeddingAll = hOut.spec_embedding ? hOut.spec_embedding.data : null;
+
+        hardProbsAll = [];
+        const hardTokens = [];
+        for (let i = 0; i < N; i++) {
+          const slice = calProbs.subarray(i * 10, i * 10 + 10);
+          hardProbsAll.push(slice);
+          const top = argmax(slice);
+          hardTokens.push(isFashion ? getClassName(top, modeAtStart) : String(top));
+        }
+
+        const decHardEl = document.getElementById("decoded-hard");
+        decHardEl.classList.toggle("is-fashion-text", isFashion);
+        decHardEl.textContent = isFashion ? hardTokens.join(" · ") : hardTokens.join("");
+        document.getElementById("hard-ms").textContent = `${hMs.toFixed(1)} ms`;
+      }
     }
 
     document.getElementById("latency-readout").textContent = `${totalMs.toFixed(2)} ms`;
@@ -1824,6 +2108,92 @@ async function ensureUmapSpritesLoaded(mode = activeMode) {
   return st.umapSpritesPromise;
 }
 
+function getDenseSpriteCount(meta) {
+  if (!meta) return 0;
+  if (typeof meta.count === "number") return meta.count;
+  if (Array.isArray(meta.items)) return meta.items.length;
+  if (Array.isArray(meta.idx)) return meta.idx.length;
+  return 0;
+}
+
+function iterateUmapSpriteMeta(meta, cb) {
+  if (!meta) return;
+  if (Array.isArray(meta.items)) {
+    for (let i = 0; i < meta.items.length; i++) {
+      const it = meta.items[i];
+      cb(it.x2, it.y2, it.col, it.row, it.t, it.p);
+    }
+    return;
+  }
+  const n = getDenseSpriteCount(meta);
+  for (let i = 0; i < n; i++) {
+    cb(meta.x2[i], meta.y2[i], meta.col[i], meta.row[i], meta.t[i], meta.p[i]);
+  }
+}
+
+async function ensureUmapDenseSpritesLoaded(mode = activeMode) {
+  const st = modeStore[mode];
+  const c = MODE_CONFIGS[mode];
+  if (!st || !c) return null;
+  if (st.umapDenseMeta && st.umapDenseImg) {
+    return { meta: st.umapDenseMeta, image: st.umapDenseImg };
+  }
+  if (st.umapDensePromise) return st.umapDensePromise;
+
+  st.umapDensePromise = (async () => {
+    const loadPair = async (metaUrl, imgUrl) => {
+      const [metaRes, imgObj] = await Promise.all([
+        fetch(metaUrl),
+        new Promise((resolve, reject) => {
+          const img = new Image();
+          img.crossOrigin = "anonymous";
+          img.onload = () => resolve(img);
+          img.onerror = () => reject(new Error(`Failed to load ${imgUrl}`));
+          img.src = imgUrl;
+        }),
+      ]);
+      if (!metaRes.ok) throw new Error(`HTTP ${metaRes.status}`);
+      const meta = await metaRes.json();
+      return { meta, image: imgObj };
+    };
+
+    try {
+      let result = null;
+      if (apiState.connected) {
+        try {
+          const apiBase = apiState.baseUrl ? `${apiState.baseUrl}` : ".";
+          result = await loadPair(
+            `${apiBase}/api/umap-sprites/${mode}/meta`,
+            `${apiBase}/api/umap-sprites/${mode}/sheet.png`
+          );
+        } catch (err) {
+          console.warn(`FastAPI dense sprite fetch failed for ${mode}, falling back to static:`, err);
+        }
+      }
+      if (!result && c.urls.umapDenseJson && c.urls.umapDenseImg) {
+        try {
+          result = await loadPair(c.urls.umapDenseJson, c.urls.umapDenseImg);
+        } catch (err) {
+          console.warn(`Static dense sprite fetch failed for ${mode}, falling back to 300-item sheet:`, err);
+        }
+      }
+      if (!result) {
+        result = await ensureUmapSpritesLoaded(mode);
+      }
+      if (result) {
+        st.umapDenseMeta = result.meta;
+        st.umapDenseImg = result.image;
+        st.umapDenseImagesCanvas = null;
+      }
+      return result;
+    } finally {
+      st.umapDensePromise = null;
+    }
+  })();
+
+  return st.umapDensePromise;
+}
+
 function createThumbCanvasFromImg01(img01) {
   if (!img01 || img01.length < 784) return null;
   const c = document.createElement("canvas");
@@ -1895,12 +2265,12 @@ async function syncUmap3dDataset(mode = activeMode) {
     viewer.setDataset({ mode, atlasData, umap3dData });
     umap3dSyncedMode = mode;
     if (umapDisplayMode === "images") {
-      const sprites = await ensureUmapSpritesLoaded(mode);
+      const sprites = await ensureUmapDenseSpritesLoaded(mode);
       if (activeMode === mode && sprites) {
         viewer.setSpriteData(sprites);
       }
-    } else if (st.umapSpritesMeta && st.umapSpritesImg) {
-      viewer.setSpriteData({ meta: st.umapSpritesMeta, image: st.umapSpritesImg });
+    } else if (st.umapDenseMeta && st.umapDenseImg) {
+      viewer.setSpriteData({ meta: st.umapDenseMeta, image: st.umapDenseImg });
     }
     lastUmapPoints = projectLivePoints3d(lastUmapPoints, mode);
     const live3d = lastUmapPoints.map((pt) => ({
@@ -1924,11 +2294,12 @@ function updateUmap2dStatus() {
   const el = document.getElementById("umap-2d-status");
   if (!el) return;
   const st = store();
-  const imgCount = st.umapSpritesMeta ? st.umapSpritesMeta.count : 300;
-  const perClass = st.umapSpritesMeta ? st.umapSpritesMeta.per_class : 30;
+  const activeMeta = st.umapDenseMeta || st.umapSpritesMeta;
+  const imgCount = activeMeta ? getDenseSpriteCount(activeMeta) : 3000;
+  const perClass = activeMeta && activeMeta.per_class ? activeMeta.per_class : 300;
   const base =
     umapDisplayMode === "images"
-      ? `2D · ${imgCount} images (${perClass}/class) · Drag to pan · Scroll to zoom`
+      ? `2D · ${imgCount.toLocaleString()} images (${perClass}/class) · Drag to pan · Scroll to zoom`
       : `2D · ${st.atlasData ? st.atlasData.count.toLocaleString() : "10,000"} pts · Drag to pan · Scroll to zoom`;
   el.textContent = Math.abs(umap2dCam.zoom - 1) > 0.05 ? `${base} · ${umap2dCam.zoom.toFixed(1)}×` : base;
 }
@@ -1957,15 +2328,15 @@ async function setUmapDisplayMode(repr) {
 
   if (next === "images") {
     const st = store();
-    if (!st.umapSpritesMeta || !st.umapSpritesImg) {
+    if (!st.umapDenseMeta || !st.umapDenseImg) {
       const status2d = document.getElementById("umap-2d-status");
-      if (status2d && umapViewMode === "2d") status2d.textContent = "Loading 300 sample images…";
-      const sprites = await ensureUmapSpritesLoaded(activeMode);
+      if (status2d && umapViewMode === "2d") status2d.textContent = "Loading 3,000 sample images…";
+      const sprites = await ensureUmapDenseSpritesLoaded(activeMode);
       if (sprites && umap3dViewer) {
         umap3dViewer.setSpriteData(sprites);
       }
     } else if (umap3dViewer) {
-      umap3dViewer.setSpriteData({ meta: st.umapSpritesMeta, image: st.umapSpritesImg });
+      umap3dViewer.setSpriteData({ meta: st.umapDenseMeta, image: st.umapDenseImg });
     }
   }
 
@@ -2520,6 +2891,48 @@ function prerenderUmapAtlas(mode = activeMode) {
   st.umapStaticSize = { pixelW, pixelH, cssW, cssH, dpr };
 }
 
+function prerenderUmapDenseImages2d(mode = activeMode) {
+  const st = modeStore[mode];
+  const atlasData = st.atlasData;
+  const meta = st.umapDenseMeta;
+  const img = st.umapDenseImg;
+  if (!atlasData || !meta || !img) return;
+  const mainCanvas = document.getElementById("umap-canvas");
+  if (!mainCanvas) return;
+  const { cssW, cssH, dpr, pixelW, pixelH } = getUmapMetrics(mainCanvas);
+  const off = document.createElement("canvas");
+  off.width = pixelW;
+  off.height = pixelH;
+  const ctx = off.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  drawUmap2dGrid(ctx, cssW, cssH);
+
+  const tileSize = meta.tile_size || 28;
+  const total = getDenseSpriteCount(meta);
+  const sz = total > 600 ? 9 : 16;
+  const half = sz * 0.5;
+
+  iterateUmapSpriteMeta(meta, (x2, y2, col, row, t, p) => {
+    const { bx, by } = mapUmapBase(x2, y2, cssW, cssH, atlasData);
+    const dx = bx - half;
+    const dy = by - half;
+    const isMistake = t !== p;
+    ctx.fillStyle = "#0b0b0c";
+    ctx.fillRect(dx, dy, sz, sz);
+    ctx.drawImage(img, col * tileSize, row * tileSize, tileSize, tileSize, dx, dy, sz, sz);
+    ctx.strokeStyle = isMistake ? "#e5484d" : CLASS_COLORS[t] || "#a1a1a6";
+    ctx.lineWidth = 1.0;
+    ctx.strokeRect(dx + 0.5, dy + 0.5, sz - 1, sz - 1);
+  });
+
+  if (st.umap2dBuckets) {
+    drawUmap2dCentroids(ctx, st.umap2dBuckets.centroids, cssW, cssH, atlasData, mode);
+  }
+  st.umapDenseImagesCanvas = off;
+  st.umapDenseImagesSize = { pixelW, pixelH, cssW, cssH, dpr };
+}
+
 function renderUmapPoints(points, activeIdx) {
   lastUmapPoints = points || [];
   lastUmapActiveIdx = activeIdx || 0;
@@ -2592,32 +3005,51 @@ function renderUmapPoints(points, activeIdx) {
     Math.abs(umap2dCam.panY) < 0.5;
 
   if (umapDisplayMode === "images") {
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawUmap2dGrid(ctx, cssW, cssH);
-    if (!st.umapSpritesMeta || !st.umapSpritesImg) {
+    const denseMeta = st.umapDenseMeta;
+    const denseImg = st.umapDenseImg;
+    if (!denseMeta || !denseImg) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawUmap2dGrid(ctx, cssW, cssH);
       ctx.fillStyle = "#85858b";
       ctx.font = '12px "IBM Plex Mono", monospace';
       ctx.textAlign = "center";
-      ctx.fillText("Loading 300 sample images…", cssW / 2, cssH / 2);
+      ctx.fillText("Loading 3,000 sample images…", cssW / 2, cssH / 2);
+    } else if (isDefaultCam) {
+      if (
+        !st.umapDenseImagesCanvas ||
+        !st.umapDenseImagesSize ||
+        st.umapDenseImagesSize.pixelW !== pixelW ||
+        st.umapDenseImagesSize.pixelH !== pixelH
+      ) {
+        prerenderUmapDenseImages2d(activeMode);
+      }
+      if (st.umapDenseImagesCanvas) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(st.umapDenseImagesCanvas, 0, 0, canvas.width, canvas.height);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
     } else {
-      const meta = st.umapSpritesMeta;
-      const img = st.umapSpritesImg;
-      const tileSize = meta.tile_size || 28;
-      const sz = Math.max(12, Math.min(34, 10 + Math.sqrt(umap2dCam.zoom) * 6));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawUmap2dGrid(ctx, cssW, cssH);
+      const tileSize = denseMeta.tile_size || 28;
+      const total = getDenseSpriteCount(denseMeta);
+      const sz =
+        total > 600
+          ? Math.max(8, Math.min(34, 6 + Math.sqrt(umap2dCam.zoom) * 5))
+          : Math.max(12, Math.min(34, 10 + Math.sqrt(umap2dCam.zoom) * 6));
       const half = sz * 0.5;
-      for (let i = 0; i < meta.items.length; i++) {
-        const it = meta.items[i];
-        const { cx, cy } = mapUmapToCanvas(it.x2, it.y2, cssW, cssH, atlasData);
-        if (cx < -sz || cx > cssW + sz || cy < -sz || cy > cssH + sz) continue;
+      iterateUmapSpriteMeta(denseMeta, (x2, y2, col, row, t, p) => {
+        const { cx, cy } = mapUmapToCanvas(x2, y2, cssW, cssH, atlasData);
+        if (cx < -sz || cx > cssW + sz || cy < -sz || cy > cssH + sz) return;
         const dx = cx - half;
         const dy = cy - half;
-        const isMistake = it.t !== it.p;
+        const isMistake = t !== p;
         ctx.fillStyle = "#0b0b0c";
         ctx.fillRect(dx, dy, sz, sz);
         ctx.drawImage(
-          img,
-          it.col * tileSize,
-          it.row * tileSize,
+          denseImg,
+          col * tileSize,
+          row * tileSize,
           tileSize,
           tileSize,
           dx,
@@ -2625,10 +3057,10 @@ function renderUmapPoints(points, activeIdx) {
           sz,
           sz
         );
-        ctx.strokeStyle = isMistake ? "#e5484d" : CLASS_COLORS[it.t] || "#a1a1a6";
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = isMistake ? "#e5484d" : CLASS_COLORS[t] || "#a1a1a6";
+        ctx.lineWidth = 1.1;
         ctx.strokeRect(dx + 0.5, dy + 0.5, sz - 1, sz - 1);
-      }
+      });
       if (st.umap2dBuckets) {
         drawUmap2dCentroids(ctx, st.umap2dBuckets.centroids, cssW, cssH, atlasData, activeMode);
       }
@@ -3066,9 +3498,69 @@ function syncHeroMetricsForMode() {
   document.getElementById("hero-metric-acc-label").textContent = c.hero.accLabel;
   document.getElementById("hero-metric-acc-meta").textContent = c.hero.accMeta;
   document.getElementById("hero-metric-extra-label").textContent = c.hero.extraLabel;
-  document.getElementById("hero-metric-extra-val").textContent = c.hero.extraVal;
-  document.getElementById("hero-metric-extra-meta").textContent = c.hero.extraMeta;
+  const extraValEl = document.getElementById("hero-metric-extra-val");
+  const extraMetaEl = document.getElementById("hero-metric-extra-meta");
   document.getElementById("hero-metric-atlas-meta").textContent = c.hero.atlasMeta;
+
+  if (activeMode === "fashion") {
+    const focusDefs = [
+      { id: 0, label: "T-shirt", base: 80.1, hard: 91.0 },
+      { id: 4, label: "Coat", base: 67.0, hard: 93.4 },
+      { id: 6, label: "Shirt", base: 64.6, hard: 75.5 },
+    ];
+    let rows = focusDefs;
+    let combBase = 70.57;
+    let combHard = 86.63;
+
+    if (
+      atlas &&
+      Array.isArray(atlas.confusion_matrix) &&
+      atlas.baseline &&
+      Array.isArray(atlas.baseline.confusion_matrix)
+    ) {
+      const cmB = atlas.baseline.confusion_matrix;
+      const cmH = atlas.confusion_matrix;
+      let bCorr = 0;
+      let bTot = 0;
+      let hCorr = 0;
+      let hTot = 0;
+      rows = focusDefs.map(({ id, label }) => {
+        const bRow = cmB[id] || [];
+        const hRow = cmH[id] || [];
+        const bt = bRow.reduce((s, v) => s + v, 0) || 1;
+        const ht = hRow.reduce((s, v) => s + v, 0) || 1;
+        const bc = bRow[id] || 0;
+        const hc = hRow[id] || 0;
+        bCorr += bc;
+        bTot += bt;
+        hCorr += hc;
+        hTot += ht;
+        return { id, label, base: (bc / bt) * 100, hard: (hc / ht) * 100 };
+      });
+      if (bTot > 0 && hTot > 0) {
+        combBase = (bCorr / bTot) * 100;
+        combHard = (hCorr / hTot) * 100;
+      }
+    }
+
+    const combShift = combHard - combBase;
+    const combSign = combShift >= 0 ? "+" : "";
+    extraValEl.innerHTML = `${combBase.toFixed(1)}% → ${combHard.toFixed(1)}% <span class="metric-card__delta">${combSign}${combShift.toFixed(1)}%</span>`;
+    extraMetaEl.innerHTML = `<span class="metric-shift-list">${rows
+      .map((r) => {
+        const diff = r.hard - r.base;
+        const sign = diff >= 0 ? "+" : "";
+        return `<span class="metric-shift-row"><span class="metric-shift-name">${r.label}</span><span class="metric-shift-pair">${r.base.toFixed(1)}% → ${r.hard.toFixed(1)}%</span><span class="metric-shift-delta">${sign}${diff.toFixed(1)}%</span></span>`;
+      })
+      .join("")}</span>`;
+  } else {
+    if (c.hero.extraDelta) {
+      extraValEl.innerHTML = `${c.hero.extraVal} <span class="metric-card__delta">${c.hero.extraDelta}</span>`;
+    } else {
+      extraValEl.textContent = c.hero.extraVal;
+    }
+    extraMetaEl.textContent = c.hero.extraMeta;
+  }
 
   if (atlas && typeof atlas.test_acc === "number") {
     const baseAcc =
@@ -3218,7 +3710,7 @@ async function switchMode(nextMode) {
   }
   if (activeMode !== nextMode) return;
   if (umapDisplayMode === "images") {
-    const sprites = await ensureUmapSpritesLoaded(nextMode);
+    const sprites = await ensureUmapDenseSpritesLoaded(nextMode);
     if (activeMode === nextMode && sprites && umap3dViewer) {
       umap3dViewer.setSpriteData(sprites);
     }
@@ -6046,6 +6538,128 @@ const studioApi = {
 if (window.FeatureScopeTour) {
   window.FeatureScopeTour.init(studioApi);
 }
+
+// ---------------------------------------------------------------------------
+// 10. FastAPI Backend Server Config Modal
+// ---------------------------------------------------------------------------
+const serverModalEl = document.getElementById("server-modal");
+const serverModalBackdropEl = document.getElementById("server-modal-backdrop");
+const serverModalCloseBtn = document.getElementById("server-modal-close-btn");
+const serverUrlInputEl = document.getElementById("server-url-input");
+const serverConnectBtn = document.getElementById("server-connect-btn");
+const serverWasmBtn = document.getElementById("server-wasm-btn");
+const serverModalEngineEl = document.getElementById("server-modal-engine");
+const serverModalStatusEl = document.getElementById("server-modal-status");
+let serverModalWasLenisStopped = false;
+
+function refreshServerModalReadout() {
+  if (!serverModalEngineEl || !serverModalStatusEl) return;
+  if (apiState.connected) {
+    const target = apiState.baseUrl || "same-origin (/api)";
+    serverModalEngineEl.textContent = "FastAPI Server · Native ONNX";
+    serverModalStatusEl.className = "server-modal__status mono is-ok";
+    serverModalStatusEl.textContent = `Connected to ${target}`;
+  } else {
+    serverModalEngineEl.textContent = "Browser WASM";
+    serverModalStatusEl.className = "server-modal__status mono";
+    serverModalStatusEl.textContent = apiState.baseUrl
+      ? `Server unreachable (${apiState.baseUrl}) — using Browser WASM fallback.`
+      : "Running locally in Browser WASM. Enter a FastAPI URL above to offload ONNX inference.";
+  }
+}
+
+function openServerModal() {
+  if (!serverModalEl) return;
+  setTopbarMenuOpen(false);
+  if (serverUrlInputEl) {
+    serverUrlInputEl.value = apiState.baseUrl || "";
+  }
+  refreshServerModalReadout();
+  serverModalEl.hidden = false;
+  if (
+    lenisInstance &&
+    typeof lenisInstance.stop === "function" &&
+    !lenisInstance.isStopped
+  ) {
+    lenisInstance.stop();
+    serverModalWasLenisStopped = true;
+  }
+}
+
+function closeServerModal() {
+  if (!serverModalEl || serverModalEl.hidden) return;
+  serverModalEl.hidden = true;
+  if (
+    serverModalWasLenisStopped &&
+    lenisInstance &&
+    typeof lenisInstance.start === "function" &&
+    !document.body.classList.contains("intro-active")
+  ) {
+    lenisInstance.start();
+    if (typeof lenisInstance.resize === "function") {
+      lenisInstance.resize();
+    }
+  }
+  serverModalWasLenisStopped = false;
+}
+
+if (statusPillEl) {
+  statusPillEl.addEventListener("click", openServerModal);
+  statusPillEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      openServerModal();
+    }
+  });
+}
+
+document.getElementById("open-server-modal-btn")?.addEventListener("click", openServerModal);
+serverModalCloseBtn?.addEventListener("click", closeServerModal);
+serverModalBackdropEl?.addEventListener("click", closeServerModal);
+
+serverConnectBtn?.addEventListener("click", async () => {
+  const url = normalizeApiBaseUrl(serverUrlInputEl ? serverUrlInputEl.value : "");
+  if (serverModalStatusEl) {
+    serverModalStatusEl.className = "server-modal__status mono";
+    serverModalStatusEl.textContent = `Testing ${url || "same-origin /api/health"}…`;
+  }
+  const ok = await probeBackendApi(url);
+  if (ok) {
+    try {
+      if (url) localStorage.setItem(API_STORAGE_KEY, url);
+      else localStorage.removeItem(API_STORAGE_KEY);
+    } catch (_) {
+      // ignore
+    }
+    modeStore.digits.umapDenseMeta = null;
+    modeStore.fashion.umapDenseMeta = null;
+    updateStatusIndicator();
+    refreshServerModalReadout();
+    if (hasInk) scheduleInference(true);
+  } else {
+    updateStatusIndicator();
+    if (serverModalStatusEl) {
+      serverModalStatusEl.className = "server-modal__status mono is-err";
+      serverModalStatusEl.textContent = `Could not reach ${url || "same-origin"}/api/health. Staying on Browser WASM.`;
+    }
+  }
+});
+
+serverWasmBtn?.addEventListener("click", async () => {
+  apiState.baseUrl = "";
+  apiState.connected = false;
+  apiState.health = null;
+  try {
+    localStorage.removeItem(API_STORAGE_KEY);
+  } catch (_) {
+    // ignore
+  }
+  if (serverUrlInputEl) serverUrlInputEl.value = "";
+  await ensureWasmSessionsForMode(activeMode);
+  updateStatusIndicator();
+  refreshServerModalReadout();
+  if (hasInk) scheduleInference(true);
+});
 
 document.getElementById("start-tour-btn")?.addEventListener("click", () => {
   if (window.FeatureScopeTour) {

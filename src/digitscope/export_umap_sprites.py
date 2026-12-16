@@ -55,30 +55,40 @@ def _select_diverse_class_indices(
     pool_pts = norm_all[pool]
     centroid = pool_pts.mean(axis=0, keepdims=True)
     medoid_pos = int(np.argmin(((pool_pts - centroid) ** 2).sum(axis=1)))
-    selected.append(int(pool[medoid_pos]))
+    first_idx = int(pool[medoid_pos])
+    selected.append(first_idx)
 
-    n_mistakes = min(3, len(mistake_indices))
-    target_correct = per_class - n_mistakes
-    remaining = np.array([i for i in pool if i != selected[0]], dtype=np.int64)
+    n_mistakes = min(max(3, per_class // 10), len(mistake_indices))
+    target_correct = min(per_class - n_mistakes, len(pool))
+    remaining = np.array([i for i in pool if i != first_idx], dtype=np.int64)
 
-    while len(selected) < target_correct and len(remaining) > 0:
-        sel_pts = norm_all[selected]  # [S, 5]
-        rem_pts = norm_all[remaining]  # [R, 5]
-        # Squared Euclidean distance to nearest already-selected point
-        d2 = ((rem_pts[:, None, :] - sel_pts[None, :, :]) ** 2).sum(axis=2).min(axis=1)
-        best_pos = int(np.argmax(d2))
-        chosen = int(remaining[best_pos])
-        selected.append(chosen)
-        remaining = np.delete(remaining, best_pos)
+    if len(remaining) > 0 and len(selected) < target_correct:
+        rem_pts = norm_all[remaining]
+        min_d2 = ((rem_pts - norm_all[first_idx]) ** 2).sum(axis=1)
+        while len(selected) < target_correct and len(remaining) > 0:
+            best_pos = int(np.argmax(min_d2))
+            chosen = int(remaining[best_pos])
+            selected.append(chosen)
+            remaining = np.delete(remaining, best_pos)
+            min_d2 = np.delete(min_d2, best_pos)
+            if len(remaining) > 0:
+                d2_new = ((norm_all[remaining] - norm_all[chosen]) ** 2).sum(axis=1)
+                min_d2 = np.minimum(min_d2, d2_new)
 
-    rem_mistakes = mistake_indices.copy()
-    while len(selected) < per_class and len(rem_mistakes) > 0:
+    if len(mistake_indices) > 0 and len(selected) < per_class:
+        rem_mistakes = mistake_indices.copy()
         sel_pts = norm_all[selected]
         mis_pts = norm_all[rem_mistakes]
-        d2 = ((mis_pts[:, None, :] - sel_pts[None, :, :]) ** 2).sum(axis=2).min(axis=1)
-        best_pos = int(np.argmax(d2))
-        selected.append(int(rem_mistakes[best_pos]))
-        rem_mistakes = np.delete(rem_mistakes, best_pos)
+        min_d2 = ((mis_pts[:, None, :] - sel_pts[None, :, :]) ** 2).sum(axis=2).min(axis=1)
+        while len(selected) < per_class and len(rem_mistakes) > 0:
+            best_pos = int(np.argmax(min_d2))
+            chosen = int(rem_mistakes[best_pos])
+            selected.append(chosen)
+            rem_mistakes = np.delete(rem_mistakes, best_pos)
+            min_d2 = np.delete(min_d2, best_pos)
+            if len(rem_mistakes) > 0:
+                d2_new = ((norm_all[rem_mistakes] - norm_all[chosen]) ** 2).sum(axis=1)
+                min_d2 = np.minimum(min_d2, d2_new)
 
     return selected[:per_class]
 
@@ -173,34 +183,161 @@ def export_sprites_for_mode(
     return payload
 
 
+def export_dense_sprites_for_mode(
+    *,
+    mode: str,
+    atlas_2d_path: Path,
+    umap_3d_path: Path,
+    out_png: Path,
+    out_json: Path,
+    raw_imgs: np.ndarray,
+    per_class: int = 300,
+    cols: int = 60,
+) -> dict:
+    """Export 3,000-image (300/class) GPU-ready 60x50 sprite sheet + columnar v2 JSON."""
+    atlas_2d = json.loads(atlas_2d_path.read_text(encoding="utf-8"))
+    umap_3d = json.loads(umap_3d_path.read_text(encoding="utf-8"))
+
+    count = min(int(atlas_2d["count"]), int(umap_3d["count"]), len(raw_imgs))
+    x2 = np.asarray(atlas_2d["x"][:count], dtype=np.float32)
+    y2 = np.asarray(atlas_2d["y"][:count], dtype=np.float32)
+    x3 = np.asarray(umap_3d["x"][:count], dtype=np.float32)
+    y3 = np.asarray(umap_3d["y"][:count], dtype=np.float32)
+    z3 = np.asarray(umap_3d["z"][:count], dtype=np.float32)
+    true_labels = np.asarray(atlas_2d["true"][:count], dtype=np.int64)
+    pred_labels = np.asarray(atlas_2d["pred"][:count], dtype=np.int64)
+
+    coords5d = np.stack([x2, y2, x3, y3, z3], axis=1)
+
+    selected_all: list[int] = []
+    for cls in range(10):
+        selected_all.extend(
+            _select_diverse_class_indices(
+                coords5d, true_labels, pred_labels, cls, per_class=per_class
+            )
+        )
+
+    total = len(selected_all)
+    rows = (total + cols - 1) // cols
+    tile_size = 28
+    sprite_grid = np.zeros((rows * tile_size, cols * tile_size), dtype=np.uint8)
+
+    idx_list: list[int] = []
+    t_list: list[int] = []
+    p_list: list[int] = []
+    col_list: list[int] = []
+    row_list: list[int] = []
+    x2_list: list[float] = []
+    y2_list: list[float] = []
+    x3_list: list[float] = []
+    y3_list: list[float] = []
+    z3_list: list[float] = []
+
+    for pos, idx in enumerate(selected_all):
+        row = pos // cols
+        col = pos % cols
+        r0 = row * tile_size
+        c0 = col * tile_size
+        sprite_grid[r0 : r0 + tile_size, c0 : c0 + tile_size] = raw_imgs[idx]
+
+        idx_list.append(int(idx))
+        t_list.append(int(true_labels[idx]))
+        p_list.append(int(pred_labels[idx]))
+        col_list.append(int(col))
+        row_list.append(int(row))
+        x2_list.append(round(float(x2[idx]), 3))
+        y2_list.append(round(float(y2[idx]), 3))
+        x3_list.append(round(float(x3[idx]), 3))
+        y3_list.append(round(float(y3[idx]), 3))
+        z3_list.append(round(float(z3[idx]), 3))
+
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+
+    Image.fromarray(sprite_grid, mode="L").save(out_png, format="PNG", optimize=True)
+    payload = {
+        "version": 2,
+        "mode": mode,
+        "per_class": per_class,
+        "count": total,
+        "cols": cols,
+        "rows": rows,
+        "tile_size": tile_size,
+        "idx": idx_list,
+        "t": t_list,
+        "p": p_list,
+        "col": col_list,
+        "row": row_list,
+        "x2": x2_list,
+        "y2": y2_list,
+        "x3": x3_list,
+        "y3": y3_list,
+        "z3": z3_list,
+    }
+    out_json.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+
+    png_kb = out_png.stat().st_size / 1024.0
+    json_kb = out_json.stat().st_size / 1024.0
+    print(
+        f"Exported {mode} DENSE UMAP sprites ({total} items, {cols}x{rows}) -> "
+        f"{out_png.name} ({png_kb:.1f} KB) + {out_json.name} ({json_kb:.1f} KB)"
+    )
+    return payload
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Export 100-image UMAP sprite sheets.")
+    parser = argparse.ArgumentParser(description="Export UMAP sprite sheets (300-item and 3,000-item dense).")
     parser.add_argument("--mode", choices=["all", "digits", "fashion"], default="all")
+    parser.add_argument("--dense", action="store_true", help="Also export dense 3,000-image sprite sheets.")
+    parser.add_argument("--dense-only", action="store_true", help="Only export dense 3,000-image sprite sheets.")
     args = parser.parse_args()
+
+    export_standard = not args.dense_only
+    export_dense = args.dense or args.dense_only
 
     if args.mode in ("all", "digits"):
         loaders = get_mnist_loaders(data_dir=REPO_ROOT / "data", batch_size=256, augment=False, seed=42)
         raw_imgs = _extract_test_uint8(loaders["test"])
-        export_sprites_for_mode(
-            mode="digits",
-            atlas_2d_path=WEB_MODELS / "test_atlas.json",
-            umap_3d_path=WEB_MODELS / "umap3d_digits.json",
-            out_png=WEB_MODELS / "umap_sprites_digits.png",
-            out_json=WEB_MODELS / "umap_sprites_digits.json",
-            raw_imgs=raw_imgs,
-        )
+        if export_standard:
+            export_sprites_for_mode(
+                mode="digits",
+                atlas_2d_path=WEB_MODELS / "test_atlas.json",
+                umap_3d_path=WEB_MODELS / "umap3d_digits.json",
+                out_png=WEB_MODELS / "umap_sprites_digits.png",
+                out_json=WEB_MODELS / "umap_sprites_digits.json",
+                raw_imgs=raw_imgs,
+            )
+        if export_dense:
+            export_dense_sprites_for_mode(
+                mode="digits",
+                atlas_2d_path=WEB_MODELS / "test_atlas.json",
+                umap_3d_path=WEB_MODELS / "umap3d_digits.json",
+                out_png=WEB_MODELS / "umap_dense_digits.png",
+                out_json=WEB_MODELS / "umap_dense_digits.json",
+                raw_imgs=raw_imgs,
+            )
 
     if args.mode in ("all", "fashion"):
         loaders = get_fashion_loaders(batch_size=256, seed=42)
         raw_imgs = _extract_test_uint8(loaders["test"])
-        export_sprites_for_mode(
-            mode="fashion",
-            atlas_2d_path=WEB_MODELS / "fashion_test_atlas.json",
-            umap_3d_path=WEB_MODELS / "umap3d_fashion.json",
-            out_png=WEB_MODELS / "umap_sprites_fashion.png",
-            out_json=WEB_MODELS / "umap_sprites_fashion.json",
-            raw_imgs=raw_imgs,
-        )
+        if export_standard:
+            export_sprites_for_mode(
+                mode="fashion",
+                atlas_2d_path=WEB_MODELS / "fashion_test_atlas.json",
+                umap_3d_path=WEB_MODELS / "umap3d_fashion.json",
+                out_png=WEB_MODELS / "umap_sprites_fashion.png",
+                out_json=WEB_MODELS / "umap_sprites_fashion.json",
+                raw_imgs=raw_imgs,
+            )
+        if export_dense:
+            export_dense_sprites_for_mode(
+                mode="fashion",
+                atlas_2d_path=WEB_MODELS / "fashion_test_atlas.json",
+                umap_3d_path=WEB_MODELS / "umap3d_fashion.json",
+                out_png=WEB_MODELS / "umap_dense_fashion.png",
+                out_json=WEB_MODELS / "umap_dense_fashion.json",
+                raw_imgs=raw_imgs,
+            )
 
 
 if __name__ == "__main__":

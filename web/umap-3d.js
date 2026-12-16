@@ -228,6 +228,74 @@
     }
   `;
 
+  const SPRITE_VS = `
+    attribute vec3 aCenter;
+    attribute vec2 aCorner;
+    attribute vec2 aTileCR;
+    attribute vec3 aBorderColor;
+    uniform mat4 uMvp;
+    uniform mat4 uView;
+    uniform vec2 uGridSize;
+    uniform float uTileWorldSize;
+    varying vec2 vLocalUV;
+    varying vec2 vAtlasUV;
+    varying vec3 vBorderColor;
+    void main() {
+      vec3 right = vec3(uView[0][0], uView[1][0], uView[2][0]);
+      vec3 up = vec3(uView[0][1], uView[1][1], uView[2][1]);
+      vec4 viewCenter = uView * vec4(aCenter, 1.0);
+      float dist = max(0.35, -viewCenter.z);
+      float worldSz = clamp(uTileWorldSize * (0.65 + 0.16 * dist), 0.032, 0.17);
+      vec3 worldPos = aCenter + (right * aCorner.x + up * aCorner.y) * worldSz;
+      gl_Position = uMvp * vec4(worldPos, 1.0);
+      vLocalUV = aCorner + vec2(0.5);
+      vec2 flippedUV = vec2(vLocalUV.x, 1.0 - vLocalUV.y);
+      vAtlasUV = (aTileCR + flippedUV) / uGridSize;
+      vBorderColor = aBorderColor;
+    }
+  `;
+
+  const SPRITE_FS = `
+    precision mediump float;
+    uniform sampler2D uSpriteTex;
+    varying vec2 vLocalUV;
+    varying vec2 vAtlasUV;
+    varying vec3 vBorderColor;
+    void main() {
+      float edge = min(min(vLocalUV.x, 1.0 - vLocalUV.x), min(vLocalUV.y, 1.0 - vLocalUV.y));
+      if (edge < 0.065) {
+        gl_FragColor = vec4(vBorderColor, 0.96);
+        return;
+      }
+      float lum = texture2D(uSpriteTex, vAtlasUV).r;
+      vec3 bg = vec3(0.043, 0.043, 0.047);
+      vec3 col = mix(bg, vec3(lum), 0.96);
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `;
+
+  function extractSpriteItems(meta) {
+    if (!meta) return [];
+    if (Array.isArray(meta.items)) return meta.items;
+    const n = Number(meta.count || (meta.idx ? meta.idx.length : 0));
+    const items = new Array(n);
+    for (let i = 0; i < n; i++) {
+      items[i] = {
+        idx: meta.idx[i],
+        t: meta.t[i],
+        p: meta.p[i],
+        col: meta.col[i],
+        row: meta.row[i],
+        x2: meta.x2[i],
+        y2: meta.y2[i],
+        x3: meta.x3[i],
+        y3: meta.y3[i],
+        z3: meta.z3[i],
+      };
+    }
+    return items;
+  }
+
   function buildWireframeVertices() {
     const s = 1.04;
     const pts = [];
@@ -296,8 +364,13 @@
     let gl = null;
     let pointProg = null;
     let lineProg = null;
+    let spriteProg = null;
     let pointVbo = null;
     let lineVbo = null;
+    let spriteVbo = null;
+    let spriteTex = null;
+    let spriteTexReady = false;
+    let spriteVertCount = 0;
     let lineVertCount = 0;
     let correctCount = 0;
     let mistakeCount = 0;
@@ -312,6 +385,7 @@
       try {
         pointProg = createProgram(ctx, POINT_VS, POINT_FS);
         lineProg = createProgram(ctx, LINE_VS, LINE_FS);
+        spriteProg = createProgram(ctx, SPRITE_VS, SPRITE_FS);
       } catch (err) {
         console.warn("3D UMAP WebGL shader init failed, using Canvas 2D fallback:", err);
         return false;
@@ -319,6 +393,8 @@
 
       pointVbo = ctx.createBuffer();
       lineVbo = ctx.createBuffer();
+      spriteVbo = ctx.createBuffer();
+      spriteTex = ctx.createTexture();
       const wire = buildWireframeVertices();
       lineVertCount = wire.length / 3;
       ctx.bindBuffer(ctx.ARRAY_BUFFER, lineVbo);
@@ -339,14 +415,73 @@
       };
     }
 
+    function uploadSpriteTexture() {
+      if (!hasWebGL || !gl || !spriteTex || !spriteImg) {
+        spriteTexReady = false;
+        return;
+      }
+      gl.bindTexture(gl.TEXTURE_2D, spriteTex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, spriteImg);
+      spriteTexReady = true;
+    }
+
+    function rebuildSpriteBuffer() {
+      spriteVertCount = 0;
+      if (!hasWebGL || !gl || !spriteVbo || !normSamples.length) return;
+      const rgbCache = classColors.map(hexToRgb01);
+      const errRgb = hexToRgb01("#e5484d");
+      const CORNERS = [
+        [-0.5, -0.5],
+        [0.5, -0.5],
+        [0.5, 0.5],
+        [-0.5, -0.5],
+        [0.5, 0.5],
+        [-0.5, 0.5],
+      ];
+      // 10 floats per vertex: [cx, cy, cz, cornerX, cornerY, col, row, r, g, b]
+      const STRIDE = 10;
+      const data = new Float32Array(normSamples.length * 6 * STRIDE);
+      let cursor = 0;
+      for (let i = 0; i < normSamples.length; i++) {
+        const it = normSamples[i];
+        const isMistake = it.t !== it.p;
+        const rgb = isMistake ? errRgb : (rgbCache[it.t] || [0.63, 0.63, 0.65]);
+        for (let v = 0; v < 6; v++) {
+          data[cursor++] = it.nx;
+          data[cursor++] = it.ny;
+          data[cursor++] = it.nz;
+          data[cursor++] = CORNERS[v][0];
+          data[cursor++] = CORNERS[v][1];
+          data[cursor++] = it.col;
+          data[cursor++] = it.row;
+          data[cursor++] = rgb[0];
+          data[cursor++] = rgb[1];
+          data[cursor++] = rgb[2];
+        }
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, spriteVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      spriteVertCount = normSamples.length * 6;
+    }
+
     function rebuildNormSamples() {
       normSamples = [];
-      if (!spriteMeta || !Array.isArray(spriteMeta.items) || !normParams) return;
-      for (let i = 0; i < spriteMeta.items.length; i++) {
-        const it = spriteMeta.items[i];
+      const items = extractSpriteItems(spriteMeta);
+      if (!items.length || !normParams) {
+        spriteVertCount = 0;
+        return;
+      }
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
         const n = normalizeCoord(it.x3, it.y3, it.z3);
         normSamples.push({ ...it, nx: n.x, ny: n.y, nz: n.z });
       }
+      rebuildSpriteBuffer();
     }
 
     function updateStatusBadge() {
@@ -360,9 +495,10 @@
         return;
       }
       if (displayMode === "images") {
-        const imgCount = spriteMeta ? spriteMeta.count : 300;
-        const perClass = spriteMeta ? spriteMeta.per_class : 30;
-        statusEl.textContent = `3D · ${imgCount} images (${perClass}/class) · Drag to orbit · Scroll to zoom`;
+        const imgCount = spriteMeta ? Number(spriteMeta.count || normSamples.length || 300) : 300;
+        const perClass = spriteMeta ? Number(spriteMeta.per_class || Math.round(imgCount / 10)) : 30;
+        const engineTag = hasWebGL ? "WebGL" : "Canvas 2D";
+        statusEl.textContent = `${engineTag} · ${imgCount.toLocaleString()} images (${perClass}/class) · Drag to orbit · Scroll to zoom`;
         return;
       }
       const total = currentUmap3d.count || 0;
@@ -509,6 +645,7 @@
     function setSpriteData({ meta, image }) {
       spriteMeta = meta || null;
       spriteImg = image || null;
+      uploadSpriteTexture();
       rebuildNormSamples();
       updateStatusBadge();
       render();
@@ -592,6 +729,56 @@
       gl.drawArrays(gl.LINES, 0, lineVertCount);
       gl.disableVertexAttribArray(linePosLoc);
 
+      if (displayMode === "images") {
+        if (!spriteProg || !spriteTexReady || spriteVertCount === 0 || !spriteMeta) return;
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+
+        gl.useProgram(spriteProg);
+        gl.uniformMatrix4fv(gl.getUniformLocation(spriteProg, "uMvp"), false, mvp);
+        gl.uniformMatrix4fv(gl.getUniformLocation(spriteProg, "uView"), false, view);
+        gl.uniform2f(
+          gl.getUniformLocation(spriteProg, "uGridSize"),
+          Number(spriteMeta.cols || 60),
+          Number(spriteMeta.rows || 50)
+        );
+        gl.uniform1f(
+          gl.getUniformLocation(spriteProg, "uTileWorldSize"),
+          normSamples.length > 600 ? 0.056 : 0.088
+        );
+
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, spriteTex);
+        gl.uniform1i(gl.getUniformLocation(spriteProg, "uSpriteTex"), 0);
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, spriteVbo);
+        const SPRITE_STRIDE = 10 * 4;
+        const locCenter = gl.getAttribLocation(spriteProg, "aCenter");
+        const locCorner = gl.getAttribLocation(spriteProg, "aCorner");
+        const locCR = gl.getAttribLocation(spriteProg, "aTileCR");
+        const locBorder = gl.getAttribLocation(spriteProg, "aBorderColor");
+
+        gl.enableVertexAttribArray(locCenter);
+        gl.vertexAttribPointer(locCenter, 3, gl.FLOAT, false, SPRITE_STRIDE, 0);
+        gl.enableVertexAttribArray(locCorner);
+        gl.vertexAttribPointer(locCorner, 2, gl.FLOAT, false, SPRITE_STRIDE, 3 * 4);
+        gl.enableVertexAttribArray(locCR);
+        gl.vertexAttribPointer(locCR, 2, gl.FLOAT, false, SPRITE_STRIDE, 5 * 4);
+        gl.enableVertexAttribArray(locBorder);
+        gl.vertexAttribPointer(locBorder, 3, gl.FLOAT, false, SPRITE_STRIDE, 7 * 4);
+
+        gl.drawArrays(gl.TRIANGLES, 0, spriteVertCount);
+
+        gl.disableVertexAttribArray(locCenter);
+        gl.disableVertexAttribArray(locCorner);
+        gl.disableVertexAttribArray(locCR);
+        gl.disableVertexAttribArray(locBorder);
+        gl.disable(gl.DEPTH_TEST);
+        gl.enable(gl.BLEND);
+        return;
+      }
+
       if (displayMode !== "dots" || correctCount + mistakeCount === 0) return;
 
       // 2. 10,000 UMAP points
@@ -671,18 +858,19 @@
         return;
       }
 
-      if (displayMode === "images") {
+      if (displayMode === "images" && !hasWebGL) {
         if (!spriteMeta || !spriteImg || !normSamples.length) {
           ctx.fillStyle = "#85858b";
           ctx.font = '12px "IBM Plex Mono", monospace';
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText("Loading 300 sample images…", cssW / 2, cssH / 2);
+          ctx.fillText("Loading sample images…", cssW / 2, cssH / 2);
           return;
         }
         const tileSize = spriteMeta.tile_size || 28;
         const projTiles = [];
-        for (let i = 0; i < normSamples.length; i++) {
+        const limit = Math.min(300, normSamples.length);
+        for (let i = 0; i < limit; i++) {
           const it = normSamples[i];
           const p = projectPoint(it.nx, it.ny, it.nz, mvp, cssW, cssH);
           if (p) projTiles.push({ ...it, ...p });
@@ -714,6 +902,13 @@
           ctx.lineWidth = 1.2;
           ctx.strokeRect(dx + 0.5, dy + 0.5, sz - 1, sz - 1);
         }
+      } else if (displayMode === "images" && (!spriteMeta || !spriteImg || !normSamples.length)) {
+        ctx.fillStyle = "#85858b";
+        ctx.font = '12px "IBM Plex Mono", monospace';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("Loading 3,000 sample images…", cssW / 2, cssH / 2);
+        return;
       }
 
       // Project & depth-sort 10 class centroid labels (back to front)

@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: featurescope-api
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: FEATURESCOPE_CORS_ORIGINS
+        value: "*"

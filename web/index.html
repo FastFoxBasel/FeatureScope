@@ -10,7 +10,7 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css?v=fs31" />
+    <link rel="stylesheet" href="./styles.css?v=fs34" />
   </head>
   <body class="intro-active">
     <!-- Paper-Tube Free-Fall Intro (idle horizontal spin -> click button to zoom & dim) -->
@@ -96,6 +96,7 @@
           <a href="./benchmark.html" id="nav-benchmark-link">Benchmark (Digits)</a>
           <button class="topbar__btn" id="start-tour-btn" type="button">Guided tour</button>
           <button class="topbar__btn" id="replay-intro-btn" type="button">Replay intro</button>
+          <button class="topbar__btn" id="open-server-modal-btn" type="button">Backend server</button>
         </nav>
 
         <button
@@ -132,7 +133,14 @@
           </svg>
         </button>
 
-        <div class="status-readout mono" id="model-status">
+        <div
+          class="status-readout mono"
+          id="model-status"
+          role="button"
+          tabindex="0"
+          title="Configure inference backend (FastAPI / Browser WASM)"
+          aria-label="Configure inference backend"
+        >
           <span class="status-readout__dot" aria-hidden="true"></span>
           <span id="model-status-text">Loading models</span>
         </div>
@@ -214,7 +222,7 @@
             </div>
             <div class="metric-card">
               <div class="metric-card__label" id="hero-metric-extra-label">Freehand benchmark</div>
-              <div class="metric-card__value mono" id="hero-metric-extra-val">41.2% → 85.2%</div>
+              <div class="metric-card__value mono" id="hero-metric-extra-val">41.2% → 85.2% <span class="metric-card__delta">+44.0%</span></div>
               <div class="metric-card__meta mono" id="hero-metric-extra-meta">300 real-world samples</div>
             </div>
             <div class="metric-card">
@@ -898,10 +906,59 @@
       </div>
     </div>
 
+    <div
+      class="sample-modal"
+      id="server-modal"
+      hidden
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="server-modal-title"
+      data-lenis-prevent
+      data-lenis-prevent-wheel
+      data-lenis-prevent-touch
+    >
+      <div class="sample-modal__backdrop" id="server-modal-backdrop"></div>
+      <div class="sample-modal__dialog server-modal__dialog" id="server-modal-dialog">
+        <header class="sample-modal__head">
+          <div class="sample-modal__title-wrap">
+            <h3 class="sample-modal__title" id="server-modal-title">Inference backend</h3>
+            <span class="sample-modal__meta mono" id="server-modal-engine">Browser WASM</span>
+          </div>
+          <div class="sample-modal__head-actions">
+            <button class="btn btn--sm sample-modal__close" id="server-modal-close-btn" type="button" aria-label="Close server settings">
+              <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+        </header>
+        <div class="server-modal__body">
+          <p class="server-modal__desc">
+            Connect a FastAPI native-ONNX server (local <code>uvicorn</code>, Hugging Face Spaces, or Render) for ~15–30 ms Fashion-MNIST occlusion and inference, or stay on client-side Browser WASM with automatic fallback.
+          </p>
+          <label class="server-modal__label mono" for="server-url-input">FastAPI Server URL</label>
+          <input
+            class="server-modal__input mono"
+            id="server-url-input"
+            type="url"
+            placeholder="https://your-api.onrender.com or http://localhost:8000"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <div class="server-modal__actions">
+            <button class="btn btn--sm btn--primary" id="server-connect-btn" type="button">Connect &amp; test</button>
+            <button class="btn btn--sm" id="server-wasm-btn" type="button">Use Browser WASM</button>
+          </div>
+          <div class="server-modal__status mono" id="server-modal-status">Checking backend…</div>
+        </div>
+      </div>
+    </div>
+
     <footer class="footer">
       <div class="footer__inner">
         <span>FeatureScope — Browser-native PyTorch to ONNX CNN bench</span>
-        <span class="mono">Client-side WASM · Zero servers</span>
+        <span class="mono" id="footer-engine-badge">Client-side WASM · Zero servers</span>
       </div>
     </footer>
 
@@ -911,10 +968,10 @@
     <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.20/dist/lenis.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
     <script src="./preprocess.js?v=fs1"></script>
-    <script src="./xray-network.js?v=fs13"></script>
+    <script src="./xray-network.js?v=fs14"></script>
     <script src="./intro-tunnel.js?v=fs5"></script>
-    <script src="./umap-3d.js?v=fs7"></script>
+    <script src="./umap-3d.js?v=fs8"></script>
     <script src="./guided-tour.js?v=fs10"></script>
-    <script src="./app.js?v=fs31"></script>
+    <script src="./app.js?v=fs34"></script>
   </body>
 </html>
