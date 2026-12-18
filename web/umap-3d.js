@@ -258,19 +258,20 @@
   const SPRITE_FS = `
     precision mediump float;
     uniform sampler2D uSpriteTex;
+    uniform float uAlpha;
     varying vec2 vLocalUV;
     varying vec2 vAtlasUV;
     varying vec3 vBorderColor;
     void main() {
       float edge = min(min(vLocalUV.x, 1.0 - vLocalUV.x), min(vLocalUV.y, 1.0 - vLocalUV.y));
       if (edge < 0.065) {
-        gl_FragColor = vec4(vBorderColor, 0.96);
+        gl_FragColor = vec4(vBorderColor, 0.96 * uAlpha);
         return;
       }
       float lum = texture2D(uSpriteTex, vAtlasUV).r;
       vec3 bg = vec3(0.043, 0.043, 0.047);
       vec3 col = mix(bg, vec3(lum), 0.96);
-      gl_FragColor = vec4(col, 1.0);
+      gl_FragColor = vec4(col, uAlpha);
     }
   `;
 
@@ -347,11 +348,12 @@
     let currentAtlas = null;
     let currentUmap3d = null;
     let normParams = null; // { cx, cy, cz, invHalfSpan }
-    let centroids = []; // [{ cls, x, y, z }]
+    let centroids = [];
+    let rawCentroids = []; // [{ cls, x, y, z }]
     let livePoints = [];
     let liveActiveIdx = 0;
     let statusMessage = null;
-    let displayMode = "dots"; // "dots" | "images"
+    let displayMode = "images"; // "dots" | "images"
     let spriteMeta = null;
     let spriteImg = null;
     let normSamples = []; // [{ ...item, nx, ny, nz }]
@@ -371,6 +373,13 @@
     let spriteTex = null;
     let spriteTexReady = false;
     let spriteVertCount = 0;
+    let spriteFocusedVertCount = 0;
+    let focusedClasses = null; // null = all 10, Set<number> = only show these classes
+    let focusedProbs = null; // optional float[10] probabilities for centroid badges
+    let neighborTethers = [];
+    let showTethers = true;
+    let cachedCorrectIdx = [];
+    let cachedMistakeIdx = [];
     let lineVertCount = 0;
     let correctCount = 0;
     let mistakeCount = 0;
@@ -430,8 +439,14 @@
       spriteTexReady = true;
     }
 
+    function isClassFocused(cls) {
+      if (!focusedClasses || focusedClasses.size === 0) return true;
+      return focusedClasses.has(cls);
+    }
+
     function rebuildSpriteBuffer() {
       spriteVertCount = 0;
+      spriteFocusedVertCount = 0;
       if (!hasWebGL || !gl || !spriteVbo || !normSamples.length) return;
       const rgbCache = classColors.map(hexToRgb01);
       const errRgb = hexToRgb01("#e5484d");
@@ -443,12 +458,19 @@
         [0.5, 0.5],
         [-0.5, 0.5],
       ];
-      // 10 floats per vertex: [cx, cy, cz, cornerX, cornerY, col, row, r, g, b]
-      const STRIDE = 10;
-      const data = new Float32Array(normSamples.length * 6 * STRIDE);
-      let cursor = 0;
+      // Show ONLY focused classes (zero background clutter or occlusion)
+      const visibleList = [];
       for (let i = 0; i < normSamples.length; i++) {
         const it = normSamples[i];
+        if (isClassFocused(it.t)) visibleList.push(it);
+      }
+
+      // 10 floats per vertex: [cx, cy, cz, cornerX, cornerY, col, row, r, g, b]
+      const STRIDE = 10;
+      const data = new Float32Array(visibleList.length * 6 * STRIDE);
+      let cursor = 0;
+      for (let i = 0; i < visibleList.length; i++) {
+        const it = visibleList[i];
         const isMistake = it.t !== it.p;
         const rgb = isMistake ? errRgb : (rgbCache[it.t] || [0.63, 0.63, 0.65]);
         for (let v = 0; v < 6; v++) {
@@ -466,7 +488,64 @@
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, spriteVbo);
       gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-      spriteVertCount = normSamples.length * 6;
+      spriteFocusedVertCount = visibleList.length * 6;
+      spriteVertCount = visibleList.length * 6;
+    }
+
+    function rebuildPointBuffer() {
+      if (!currentAtlas || !currentUmap3d || !normParams) return;
+      const rgbCache = classColors.map(hexToRgb01);
+      const errRgb = hexToRgb01("#e5484d");
+      if (hasWebGL && gl) {
+        const visCorrect = [];
+        for (let k = 0; k < cachedCorrectIdx.length; k++) {
+          const i = cachedCorrectIdx[k];
+          if (isClassFocused(currentAtlas.true[i])) visCorrect.push(i);
+        }
+        const visMistake = [];
+        for (let k = 0; k < cachedMistakeIdx.length; k++) {
+          const i = cachedMistakeIdx[k];
+          if (isClassFocused(currentAtlas.true[i])) visMistake.push(i);
+        }
+
+        const STRIDE = 8;
+        const data = new Float32Array((visCorrect.length + visMistake.length) * STRIDE);
+        let cursor = 0;
+
+        for (let k = 0; k < visCorrect.length; k++) {
+          const i = visCorrect[k];
+          const t = currentAtlas.true[i];
+          const rgb = rgbCache[t] || [0.6, 0.6, 0.6];
+          const n = normalizeCoord(currentUmap3d.x[i], currentUmap3d.y[i], currentUmap3d.z[i]);
+          data[cursor++] = n.x;
+          data[cursor++] = n.y;
+          data[cursor++] = n.z;
+          data[cursor++] = rgb[0];
+          data[cursor++] = rgb[1];
+          data[cursor++] = rgb[2];
+          data[cursor++] = focusedClasses ? 4.6 : 4.1;
+          data[cursor++] = focusedClasses ? 0.62 : 0.46;
+        }
+
+        for (let k = 0; k < visMistake.length; k++) {
+          const i = visMistake[k];
+          const n = normalizeCoord(currentUmap3d.x[i], currentUmap3d.y[i], currentUmap3d.z[i]);
+          data[cursor++] = n.x;
+          data[cursor++] = n.y;
+          data[cursor++] = n.z;
+          data[cursor++] = errRgb[0];
+          data[cursor++] = errRgb[1];
+          data[cursor++] = errRgb[2];
+          data[cursor++] = 6.0;
+          data[cursor++] = 0.94;
+        }
+
+        correctCount = visCorrect.length;
+        mistakeCount = visMistake.length;
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, pointVbo);
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      }
     }
 
     function rebuildNormSamples() {
@@ -494,19 +573,84 @@
         statusEl.textContent = "Loading 3D embedding…";
         return;
       }
+      const focusTag =
+        focusedClasses && focusedClasses.size > 0
+          ? focusedClasses.size === 3
+            ? "Top 3 classes · "
+            : `${focusedClasses.size} classes · `
+          : "";
       if (displayMode === "images") {
-        const imgCount = spriteMeta ? Number(spriteMeta.count || normSamples.length || 300) : 300;
-        const perClass = spriteMeta ? Number(spriteMeta.per_class || Math.round(imgCount / 10)) : 30;
+        const visibleImgs = spriteFocusedVertCount > 0
+          ? Math.round(spriteFocusedVertCount / 6)
+          : spriteMeta
+            ? Number(spriteMeta.count || normSamples.length || 1000)
+            : 1000;
         const engineTag = hasWebGL ? "WebGL" : "Canvas 2D";
-        statusEl.textContent = `${engineTag} · ${imgCount.toLocaleString()} images (${perClass}/class) · Drag to orbit · Scroll to zoom`;
+        statusEl.textContent = `${engineTag} · ${focusTag}${visibleImgs.toLocaleString()} images · Drag to orbit · Scroll to zoom`;
         return;
       }
-      const total = currentUmap3d.count || 0;
+      const total = hasWebGL ? correctCount + mistakeCount : fallbackPoints.length;
       if (hasWebGL) {
-        statusEl.textContent = `WebGL · ${total.toLocaleString()} pts · Drag to orbit · Scroll to zoom`;
+        statusEl.textContent = `WebGL · ${focusTag}${total.toLocaleString()} pts · Drag to orbit · Scroll to zoom`;
       } else {
-        statusEl.textContent = `Canvas 2D · ${fallbackPoints.length.toLocaleString()} pts · Drag to orbit`;
+        statusEl.textContent = `Canvas 2D · ${focusTag}${total.toLocaleString()} pts · Drag to orbit`;
       }
+    }
+
+    function percentileBounds(vals, loFrac, hiFrac) {
+      if (!vals.length) return [-1, 1];
+      vals.sort((a, b) => a - b);
+      const loIdx = Math.max(0, Math.floor((vals.length - 1) * loFrac));
+      const hiIdx = Math.min(vals.length - 1, Math.ceil((vals.length - 1) * hiFrac));
+      return [vals[loIdx], vals[hiIdx]];
+    }
+
+    function recomputeNormParamsAndCentroids() {
+      if (!currentUmap3d || !currentAtlas) return;
+      if (!focusedClasses || focusedClasses.size === 0) {
+        const b = currentUmap3d.bounds;
+        const cx = (b.xmin + b.xmax) * 0.5;
+        const cy = (b.ymin + b.ymax) * 0.5;
+        const cz = (b.zmin + b.zmax) * 0.5;
+        const span = Math.max(b.xmax - b.xmin, b.ymax - b.ymin, b.zmax - b.zmin, 1e-4);
+        normParams = { cx, cy, cz, invHalfSpan: 2.0 / span };
+      } else {
+        // Auto-frame the 3D cube tightly around ONLY the focused classes (trimmed 3rd-97th pct
+        // so stray outliers never crush the 3 competing clusters into a tiny corner!)
+        const xs = [];
+        const ys = [];
+        const zs = [];
+        for (let k = 0; k < cachedCorrectIdx.length; k++) {
+          const i = cachedCorrectIdx[k];
+          if (!isClassFocused(currentAtlas.true[i])) continue;
+          xs.push(currentUmap3d.x[i]);
+          ys.push(currentUmap3d.y[i]);
+          zs.push(currentUmap3d.z[i]);
+        }
+        if (xs.length >= 6) {
+          const [xmin, xmax] = percentileBounds(xs, 0.03, 0.97);
+          const [ymin, ymax] = percentileBounds(ys, 0.03, 0.97);
+          const [zmin, zmax] = percentileBounds(zs, 0.03, 0.97);
+          const cx = (xmin + xmax) * 0.5;
+          const cy = (ymin + ymax) * 0.5;
+          const cz = (zmin + zmax) * 0.5;
+          const span = Math.max(xmax - xmin, ymax - ymin, zmax - zmin, 0.35);
+          // Slight padding (1.72 / span) so the 3 clusters fill ~85% of the 3D cube cleanly
+          normParams = { cx, cy, cz, invHalfSpan: 1.72 / span };
+        } else {
+          const b = currentUmap3d.bounds;
+          const cx = (b.xmin + b.xmax) * 0.5;
+          const cy = (b.ymin + b.ymax) * 0.5;
+          const cz = (b.zmin + b.zmax) * 0.5;
+          const span = Math.max(b.xmax - b.xmin, b.ymax - b.ymin, b.zmax - b.zmin, 1e-4);
+          normParams = { cx, cy, cz, invHalfSpan: 2.0 / span };
+        }
+      }
+
+      centroids = rawCentroids.map((rc) => {
+        const n = normalizeCoord(rc.x, rc.y, rc.z);
+        return { cls: rc.cls, x: n.x, y: n.y, z: n.z };
+      });
     }
 
     function setDataset({ mode, atlasData, umap3dData }) {
@@ -515,6 +659,7 @@
       currentUmap3d = umap3dData || null;
       statusMessage = null;
       centroids = [];
+      rawCentroids = [];
       correctCount = 0;
       mistakeCount = 0;
       fallbackPoints = [];
@@ -525,21 +670,11 @@
         return;
       }
 
-      const b = currentUmap3d.bounds;
-      const cx = (b.xmin + b.xmax) * 0.5;
-      const cy = (b.ymin + b.ymax) * 0.5;
-      const cz = (b.zmin + b.zmax) * 0.5;
-      const span = Math.max(b.xmax - b.xmin, b.ymax - b.ymin, b.zmax - b.zmin, 1e-4);
-      normParams = { cx, cy, cz, invHalfSpan: 2.0 / span };
-
       const count = Math.min(currentAtlas.count, currentUmap3d.count);
       const sumX = new Float64Array(10);
       const sumY = new Float64Array(10);
       const sumZ = new Float64Array(10);
       const clsCounts = new Int32Array(10);
-
-      const rgbCache = classColors.map(hexToRgb01);
-      const errRgb = hexToRgb01("#e5484d");
 
       // Separate correct and mistake indices so mistakes draw cleanly on top
       const correctIdx = [];
@@ -547,10 +682,12 @@
       for (let i = 0; i < count; i++) {
         const t = currentAtlas.true[i];
         const p = currentAtlas.pred[i];
-        const n = normalizeCoord(currentUmap3d.x[i], currentUmap3d.y[i], currentUmap3d.z[i]);
-        sumX[t] += n.x;
-        sumY[t] += n.y;
-        sumZ[t] += n.z;
+        const rx = currentUmap3d.x[i];
+        const ry = currentUmap3d.y[i];
+        const rz = currentUmap3d.z[i];
+        sumX[t] += rx;
+        sumY[t] += ry;
+        sumZ[t] += rz;
         clsCounts[t]++;
         if (t === p) correctIdx.push(i);
         else mistakeIdx.push(i);
@@ -558,7 +695,7 @@
 
       for (let d = 0; d < 10; d++) {
         if (clsCounts[d] > 0) {
-          centroids.push({
+          rawCentroids.push({
             cls: d,
             x: sumX[d] / clsCounts[d],
             y: sumY[d] / clsCounts[d],
@@ -567,45 +704,12 @@
         }
       }
 
+      cachedCorrectIdx = correctIdx;
+      cachedMistakeIdx = mistakeIdx;
+      recomputeNormParamsAndCentroids();
+
       if (hasWebGL && gl) {
-        // Interleaved: [x, y, z, r, g, b, size, alpha] = 8 floats per vertex
-        const STRIDE = 8;
-        const data = new Float32Array(count * STRIDE);
-        let cursor = 0;
-
-        for (let k = 0; k < correctIdx.length; k++) {
-          const i = correctIdx[k];
-          const t = currentAtlas.true[i];
-          const rgb = rgbCache[t] || [0.6, 0.6, 0.6];
-          const n = normalizeCoord(currentUmap3d.x[i], currentUmap3d.y[i], currentUmap3d.z[i]);
-          data[cursor++] = n.x;
-          data[cursor++] = n.y;
-          data[cursor++] = n.z;
-          data[cursor++] = rgb[0];
-          data[cursor++] = rgb[1];
-          data[cursor++] = rgb[2];
-          data[cursor++] = 4.1;
-          data[cursor++] = 0.46;
-        }
-
-        for (let k = 0; k < mistakeIdx.length; k++) {
-          const i = mistakeIdx[k];
-          const n = normalizeCoord(currentUmap3d.x[i], currentUmap3d.y[i], currentUmap3d.z[i]);
-          data[cursor++] = n.x;
-          data[cursor++] = n.y;
-          data[cursor++] = n.z;
-          data[cursor++] = errRgb[0];
-          data[cursor++] = errRgb[1];
-          data[cursor++] = errRgb[2];
-          data[cursor++] = 6.0;
-          data[cursor++] = 0.94;
-        }
-
-        correctCount = correctIdx.length;
-        mistakeCount = mistakeIdx.length;
-
-        gl.bindBuffer(gl.ARRAY_BUFFER, pointVbo);
-        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+        rebuildPointBuffer();
       } else {
         // Stratified 3k fallback for non-WebGL environments
         const perClassCap = 260;
@@ -662,6 +766,22 @@
     function setLivePoints(points, activeIdx) {
       livePoints = Array.isArray(points) ? points : [];
       liveActiveIdx = activeIdx || 0;
+      render();
+    }
+
+    function setFocusedClasses(classSet, probs) {
+      focusedClasses = classSet && classSet.size > 0 ? new Set(classSet) : null;
+      focusedProbs = probs || null;
+      recomputeNormParamsAndCentroids();
+      rebuildPointBuffer();
+      rebuildNormSamples();
+      updateStatusBadge();
+      render();
+    }
+
+    function setNeighborTethers(neighbors, enabled) {
+      neighborTethers = Array.isArray(neighbors) ? neighbors : [];
+      if (typeof enabled === "boolean") showTethers = enabled;
       render();
     }
 
@@ -745,7 +865,7 @@
         );
         gl.uniform1f(
           gl.getUniformLocation(spriteProg, "uTileWorldSize"),
-          normSamples.length > 600 ? 0.056 : 0.088
+          normSamples.length > 600 ? 0.068 : 0.088
         );
 
         gl.activeTexture(gl.TEXTURE0);
@@ -768,7 +888,11 @@
         gl.enableVertexAttribArray(locBorder);
         gl.vertexAttribPointer(locBorder, 3, gl.FLOAT, false, SPRITE_STRIDE, 7 * 4);
 
-        gl.drawArrays(gl.TRIANGLES, 0, spriteVertCount);
+        const locAlpha = gl.getUniformLocation(spriteProg, "uAlpha");
+        if (spriteFocusedVertCount > 0) {
+          gl.uniform1f(locAlpha, 1.0);
+          gl.drawArrays(gl.TRIANGLES, 0, spriteFocusedVertCount);
+        }
 
         gl.disableVertexAttribArray(locCenter);
         gl.disableVertexAttribArray(locCorner);
@@ -869,9 +993,9 @@
         }
         const tileSize = spriteMeta.tile_size || 28;
         const projTiles = [];
-        const limit = Math.min(300, normSamples.length);
-        for (let i = 0; i < limit; i++) {
+        for (let i = 0; i < normSamples.length && projTiles.length < 300; i++) {
           const it = normSamples[i];
+          if (!isClassFocused(it.t)) continue;
           const p = projectPoint(it.nx, it.ny, it.nz, mvp, cssW, cssH);
           if (p) projTiles.push({ ...it, ...p });
         }
@@ -907,43 +1031,93 @@
         ctx.font = '12px "IBM Plex Mono", monospace';
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText("Loading 3,000 sample images…", cssW / 2, cssH / 2);
+        ctx.fillText("Loading 1,000 sample images…", cssW / 2, cssH / 2);
         return;
       }
 
-      // Project & depth-sort 10 class centroid labels (back to front)
+      // Project & depth-sort visible class centroid labels (back to front)
       const isFashion = currentMode === "fashion";
       const projCentroids = [];
       for (let i = 0; i < centroids.length; i++) {
         const c = centroids[i];
+        if (!isClassFocused(c.cls)) continue;
         const p = projectPoint(c.x, c.y, c.z, mvp, cssW, cssH);
         if (p) projCentroids.push({ ...c, ...p });
       }
       projCentroids.sort((a, b) => b.ndcZ - a.ndcZ);
 
-      ctx.font = `${isFashion ? "700 11.5px" : "700 13px"} "IBM Plex Mono", monospace`;
+      ctx.font = `${isFashion ? "700 11.5px" : "700 12.5px"} "IBM Plex Mono", monospace`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
 
-      for (let i = 0; i < projCentroids.length; i++) {
-        const c = projCentroids[i];
-        const label = getClassName ? getClassName(c.cls, currentMode) : String(c.cls);
-        ctx.fillStyle = "rgba(15, 15, 16, 0.92)";
-        ctx.strokeStyle = (classColors[c.cls] || "#a1a1a6") + "bb";
-        ctx.lineWidth = 1.35;
-        if (isFashion) {
-          const bw = Math.max(34, Math.ceil(ctx.measureText(label).width) + 14);
-          const bh = 19;
-          ctx.fillRect(c.sx - bw / 2, c.sy - bh / 2, bw, bh);
-          ctx.strokeRect(c.sx - bw / 2 + 0.5, c.sy - bh / 2 + 0.5, bw - 1, bh - 1);
+      // Measure badges and apply lightweight screen-space de-overlap when focused
+      const badgeItems = projCentroids.map((c) => {
+        const baseName = getClassName ? getClassName(c.cls, currentMode) : String(c.cls);
+        const prob = focusedProbs && typeof focusedProbs[c.cls] === "number" ? focusedProbs[c.cls] : null;
+        const showProb = Boolean(focusedClasses && prob !== null);
+        const pctStr = showProb
+          ? prob * 100 >= 1 || prob === 0
+            ? `${Math.round(prob * 100)}%`
+            : `${(prob * 100).toFixed(1)}%`
+          : "";
+        const label = showProb ? `${baseName} · ${pctStr}` : baseName;
+        const isPill = isFashion || showProb;
+        const bw = isPill ? Math.max(38, Math.ceil(ctx.measureText(label).width) + 14) : 23;
+        const bh = isPill ? 20 : 23;
+        return { ...c, label, isPill, bw, bh, dx: c.sx, dy: c.sy };
+      });
+
+      if (focusedClasses && badgeItems.length > 1) {
+        for (let iter = 0; iter < 6; iter++) {
+          for (let i = 0; i < badgeItems.length; i++) {
+            for (let j = i + 1; j < badgeItems.length; j++) {
+              const a = badgeItems[i];
+              const b = badgeItems[j];
+              const overlapX = (a.bw + b.bw) * 0.5 + 6 - Math.abs(a.dx - b.dx);
+              const overlapY = (a.bh + b.bh) * 0.5 + 4 - Math.abs(a.dy - b.dy);
+              if (overlapX > 0 && overlapY > 0) {
+                const push = overlapY * 0.55;
+                if (a.dy <= b.dy) {
+                  a.dy -= push;
+                  b.dy += push;
+                } else {
+                  a.dy += push;
+                  b.dy -= push;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      for (let i = 0; i < badgeItems.length; i++) {
+        const c = badgeItems[i];
+        const bx = clamp(c.dx, c.bw * 0.5 + 6, cssW - c.bw * 0.5 - 6);
+        const by = clamp(c.dy, c.bh * 0.5 + 6, cssH - c.bh * 0.5 - 38);
+
+        if (Math.hypot(bx - c.sx, by - c.sy) > 8) {
+          ctx.beginPath();
+          ctx.moveTo(c.sx, c.sy);
+          ctx.lineTo(bx, by);
+          ctx.strokeStyle = (classColors[c.cls] || "#a1a1a6") + "77";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = "rgba(15, 15, 16, 0.94)";
+        ctx.strokeStyle = (classColors[c.cls] || "#a1a1a6") + "dd";
+        ctx.lineWidth = 1.45;
+        if (c.isPill) {
+          ctx.fillRect(bx - c.bw / 2, by - c.bh / 2, c.bw, c.bh);
+          ctx.strokeRect(bx - c.bw / 2 + 0.5, by - c.bh / 2 + 0.5, c.bw - 1, c.bh - 1);
         } else {
           ctx.beginPath();
-          ctx.arc(c.sx, c.sy, 11.5, 0, Math.PI * 2);
+          ctx.arc(bx, by, 11.5, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
         }
         ctx.fillStyle = "#ffffff";
-        ctx.fillText(label, c.sx, c.sy + 0.5);
+        ctx.fillText(c.label, bx, by + 0.5);
       }
 
       // Live drawn 3D trajectory & active pin(s)
@@ -957,6 +1131,47 @@
         if (p) mapped.push({ ...pt, ...p, origIdx: i });
       }
       if (!mapped.length) return;
+
+      // True High-D Nearest Neighbor Tethers (only to visible/focused classes)
+      const activeMapped = mapped.find((m) => m.origIdx === liveActiveIdx) || mapped[0];
+      if (showTethers && activeMapped && neighborTethers.length) {
+        ctx.save();
+        let rank = 0;
+        for (let i = 0; i < neighborTethers.length; i++) {
+          const nb = neighborTethers[i];
+          if (!isClassFocused(nb.t)) continue;
+          if (typeof nb.x3 !== "number" || typeof nb.y3 !== "number" || typeof nb.z3 !== "number") continue;
+          const nn = normalizeCoord(nb.x3, nb.y3, nb.z3);
+          const np = projectPoint(nn.x, nn.y, nn.z, mvp, cssW, cssH);
+          if (!np) continue;
+          rank++;
+          const col = classColors[nb.t] || "#47a8ff";
+
+          ctx.beginPath();
+          ctx.moveTo(activeMapped.sx, activeMapped.sy);
+          ctx.lineTo(np.sx, np.sy);
+          ctx.strokeStyle = rank === 1 ? "#47a8ff" : col + "bb";
+          ctx.lineWidth = rank === 1 ? 2.0 : 1.25;
+          ctx.setLineDash(rank === 1 ? [] : [4, 3]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.beginPath();
+          ctx.arc(np.sx, np.sy, rank === 1 ? 6.5 : 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(15, 15, 16, 0.85)";
+          ctx.fill();
+          ctx.strokeStyle = rank === 1 ? "#47a8ff" : col;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+
+          ctx.font = '700 8.5px "IBM Plex Mono", monospace';
+          ctx.fillStyle = "#ffffff";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(String(rank), np.sx, np.sy + 0.5);
+        }
+        ctx.restore();
+      }
 
       if (mapped.length > 1) {
         ctx.save();
@@ -1190,6 +1405,8 @@
       setSpriteData,
       setDisplayMode,
       setLivePoints,
+      setFocusedClasses,
+      setNeighborTethers,
       resize,
       render,
       resetView,

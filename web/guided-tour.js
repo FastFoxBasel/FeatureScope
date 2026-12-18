@@ -1,11 +1,19 @@
-/* FeatureScope — Compact 8-Step First-Visit Guided Presentation
+/* FeatureScope — Kinetic 5-Phase Guided Presentation
  * Runs after the 3D WebGL dataset tunnel intro on first visit (or via "Guided tour").
- * Reparents live studio DOM nodes into a compact centered card using Comment placeholders,
+ * Reparents live studio DOM nodes into a responsive card using Comment placeholders,
  * then restores every node cleanly to its original DOM home when exiting to the full studio.
  */
 (function (root) {
   const STORAGE_KEY = "featurescope_tour_done_v1";
-  const TOTAL_STEPS = 8;
+  const TOTAL_STEPS = 5;
+
+  const CHAPTER_LABELS = {
+    1: "1. Concept",
+    2: "2. Draw & Duel",
+    3: "3. AI Brain",
+    4: "4. 3D Map",
+    5: "5. Mistakes",
+  };
 
   let studio = null;
   let active = false;
@@ -15,27 +23,20 @@
   // Placeholder DOM portal map: Element -> Comment placeholder
   const mountedHomes = new Map();
 
-  // Step 5 (decomposition) state
-  let decompStage = 0; // 0..4
-  let decompAutoTimer = null;
-  let decompPlaying = false;
-  let decompSpotlightCanvas = null;
-
-  // Step 6 (X-Ray left-to-right active neuron trace) state
+  // Phase 3 (Synchronized Decomposition + X-Ray L->R trace) state
   let traceData = null;
   let traceLayer = 0; // 0..5
   let traceAutoTimer = null;
   let tracePlaying = false;
   let isProgrammaticNeuronSelect = false;
 
-  // Step 3 (Distortion preview) mirror canvas
-  let distortMirrorCanvas = null;
-
-  // Step 1: Dataset comparison & class-examples cache
+  // Phase 1: Dataset comparison & class-examples cache
   const DATASET_CARDS = {
     digits: {
       title: "Digits · MNIST",
-      meta: "10 classes (0–9) · 28×28 handwritten digits · BaselineCNN vs. HardenedCNN",
+      beginnerMeta: "10 handwritten digits (0–9) · Simple AI vs. Hardened AI",
+      techMeta: "10 classes (0–9) · 28×28 handwritten digits · BaselineCNN vs. HardenedCNN",
+      cta: "Start with Digits →",
       jsonUrl: "./assets/mnist_samples.json?v=fs3",
       imgUrl: "./assets/mnist_samples.png?v=fs3",
       labels: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
@@ -54,7 +55,9 @@
     },
     fashion: {
       title: "Fashion · Apparel",
-      meta: "10 classes · 28×28 apparel silhouettes · BaseLineFashionCNN vs. Hardened Fashion Cascade",
+      beginnerMeta: "10 clothing items (T-shirt to Boot) · Simple AI vs. Smart Cascade AI",
+      techMeta: "10 classes · 28×28 apparel silhouettes · BaseLineFashionCNN vs. Hardened Fashion Cascade",
+      cta: "Start with Fashion →",
       jsonUrl: "./assets/fashion_samples.json?v=fs3",
       imgUrl: "./assets/fashion_samples.png?v=fs3",
       labels: ["T-shirt", "Trouser", "Pullover", "Dress", "Coat", "Sandal", "Shirt", "Sneaker", "Bag", "Boot"],
@@ -156,18 +159,16 @@
   let skipBtn = null;
   let topbarSkipBtn = null;
   let footHintEl = null;
+  let stingBannerEl = null;
+  let stingTimer = null;
 
-  // Phase interstitial overlay state
-  let interstitialEl = null;
-  let interstitialKickerEl = null;
-  let interstitialTitleEl = null;
-  let interstitialSubEl = null;
-  let interstitialBtn = null;
-  let interstitialCoverTimer = null;
-  let interstitialFadeTimer = null;
-  let interstitialOnCovered = null;
-  let interstitialOnReveal = null;
-  let interstitialVisible = false;
+  const STING_LABELS = {
+    1: "01 / 05 · Concept & datasets",
+    2: "02 / 05 · Draw, tilt & duel",
+    3: "03 / 05 · X-ray scan · Inside the AI brain",
+    4: "04 / 05 · 3D memory subspace",
+    5: "05 / 05 · Error atlas · High-confidence mistakes",
+  };
 
   function queryShellRefs() {
     shellEl = document.getElementById("tour-shell");
@@ -183,11 +184,33 @@
     skipBtn = document.getElementById("tour-skip-btn");
     topbarSkipBtn = document.getElementById("tour-topbar-skip");
     footHintEl = document.getElementById("tour-foot-hint");
-    interstitialEl = document.getElementById("tour-interstitial");
-    interstitialKickerEl = document.getElementById("tour-interstitial-kicker");
-    interstitialTitleEl = document.getElementById("tour-interstitial-title");
-    interstitialSubEl = document.getElementById("tour-interstitial-sub");
-    interstitialBtn = document.getElementById("tour-interstitial-btn");
+    stingBannerEl = document.getElementById("tour-sting-banner");
+  }
+
+  function playPhaseSting(fromStep, toStep) {
+    if (studio && typeof studio.triggerAmbientSting === "function") {
+      studio.triggerAmbientSting(fromStep, toStep);
+    }
+    if (stingTimer) {
+      clearTimeout(stingTimer);
+      stingTimer = null;
+    }
+    const isReticle = toStep === 5;
+    if (cardEl) {
+      cardEl.classList.remove("is-sting-flash", "is-sting-reticle");
+      void cardEl.offsetWidth;
+      cardEl.classList.add(isReticle ? "is-sting-reticle" : "is-sting-flash");
+    }
+    if (stingBannerEl) {
+      stingBannerEl.textContent = STING_LABELS[toStep] || "";
+      stingBannerEl.classList.toggle("is-reticle", isReticle);
+      stingBannerEl.classList.add("is-visible");
+    }
+    stingTimer = setTimeout(() => {
+      if (cardEl) cardEl.classList.remove("is-sting-flash", "is-sting-reticle");
+      if (stingBannerEl) stingBannerEl.classList.remove("is-visible");
+      stingTimer = null;
+    }, 680);
   }
 
   function safeGetStorage(key) {
@@ -219,6 +242,13 @@
 
   function markSeen() {
     safeSetStorage(STORAGE_KEY, "1");
+  }
+
+  function isBeginnerMode() {
+    if (studio && typeof studio.getUiComplexity === "function") {
+      return studio.getUiComplexity() === "beginner";
+    }
+    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -254,14 +284,6 @@
   // ---------------------------------------------------------------------------
   // Timers & Sub-step Cleanup
   // ---------------------------------------------------------------------------
-  function stopDecompAuto() {
-    if (decompAutoTimer) {
-      clearInterval(decompAutoTimer);
-      decompAutoTimer = null;
-    }
-    decompPlaying = false;
-  }
-
   function stopTraceAuto() {
     if (traceAutoTimer) {
       clearInterval(traceAutoTimer);
@@ -271,48 +293,11 @@
   }
 
   function clearStepTimers() {
-    stopDecompAuto();
     stopTraceAuto();
   }
 
   // ---------------------------------------------------------------------------
-  // Canvas Mirroring Helpers
-  // ---------------------------------------------------------------------------
-  function syncMirrorCanvas(targetCanvas, sourceCanvasId) {
-    if (!targetCanvas) return;
-    const src = document.getElementById(sourceCanvasId);
-    if (!src) return;
-    if (targetCanvas.width !== src.width || targetCanvas.height !== src.height) {
-      targetCanvas.width = src.width;
-      targetCanvas.height = src.height;
-    }
-    const ctx = targetCanvas.getContext("2d");
-    ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
-    ctx.drawImage(src, 0, 0);
-  }
-
-  function renderDistortPreview() {
-    if (!distortMirrorCanvas || !studio) return;
-    const st = studio.getState();
-    const batch = st.lastBatchResult;
-    const ctx = distortMirrorCanvas.getContext("2d");
-    ctx.fillStyle = "#000000";
-    ctx.fillRect(0, 0, 28, 28);
-    if (!batch || !batch.processed || !batch.processed[st.activeItemIdx]) return;
-    const img01 = batch.processed[st.activeItemIdx].img01;
-    const imgData = ctx.createImageData(28, 28);
-    for (let i = 0; i < 784; i++) {
-      const v = Math.round(Math.max(0, Math.min(1, img01[i])) * 255);
-      imgData.data[i * 4] = v;
-      imgData.data[i * 4 + 1] = v;
-      imgData.data[i * 4 + 2] = v;
-      imgData.data[i * 4 + 3] = 255;
-    }
-    ctx.putImageData(imgData, 0, 0);
-  }
-
-  // ---------------------------------------------------------------------------
-  // Ensure Sample Exists Before Moving Past Step 2
+  // Ensure Sample Exists Before Moving Past Step 1
   // ---------------------------------------------------------------------------
   async function ensureSampleLoadedIfEmpty() {
     if (!studio) return;
@@ -326,190 +311,68 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Step Metadata & Progress Bar
+  // Step Metadata & Labeled Chapter Progress
   // ---------------------------------------------------------------------------
   function getStepMeta(step) {
     const st = studio ? studio.getState() : { activeMode: "digits" };
     const isFashion = st.activeMode === "fashion";
-    const baseName = isFashion ? "BaseLineFashionCNN" : "BaselineCNN";
-    const hardName = isFashion ? "Hardened Fashion Cascade" : "HardenedCNN";
+    const beginner = isBeginnerMode();
+    const baseName = beginner ? "Simple AI" : isFashion ? "BaseLineFashionCNN" : "BaselineCNN";
+    const hardName = beginner
+      ? isFashion
+        ? "Smart Cascade AI"
+        : "Hardened AI"
+      : isFashion
+        ? "Hardened Fashion Cascade"
+        : "HardenedCNN";
 
     const metas = {
       1: {
-        title: "Choose your dataset",
-        desc: "Compare all 10 classes in Digits · MNIST and Fashion · Apparel below, then pick which dataset you want to explore. Both run locally in WebAssembly.",
+        title: "What FeatureScope does — pick a dataset",
+        desc: beginner
+          ? "See how two AIs read your drawing and open up the layers inside the network's brain. Click either card below to jump straight in."
+          : "Compare 10-class MNIST digits (BaselineCNN vs. HardenedCNN) and Fashion-MNIST apparel (TinyVGG vs. Weighted Cascade). Click either card to launch.",
       },
       2: {
-        title: isFashion ? "Sketch a garment or sample Fashion-MNIST" : "Draw a digit or load a preset",
-        desc: isFashion
-          ? "Paint your own garment, load a preset silhouette, or sample a real 28×28 Fashion-MNIST test item."
-          : "Draw single or multi-digit numbers (like 2026) or click a challenge preset to see how strokes frame into 28×28 tiles.",
+        title: isFashion
+          ? "Sketch, stress-test & watch both AIs duel"
+          : "Draw, distort & watch both AIs duel",
+        desc: beginner
+          ? `Draw on the left, test messy angles or thickness with the sliders, and watch ${baseName} vs. ${hardName} guess live on the right.`
+          : `Sketch or pick a sample on the left, apply affine/stroke distortions, and watch ${baseName} duel ${hardName} in real time.`,
       },
       3: {
-        title: "Distortion stress-test",
-        desc: "Rotate, shift, thicken/thin strokes, or add noise to watch how framing and model predictions react in real time.",
+        title: "Inside the AI brain: layers + live X-ray",
+        desc: beginner
+          ? "Follow your drawing from raw pixels → edges → shapes → parts → final answer, synced live with the strongest neurons."
+          : "Trace how your input decomposes across Conv1–Conv3, 49-patch occlusion, and all six layers of the interactive network X-ray.",
       },
       4: {
-        title: "Live model duel",
-        desc: `Compare ${baseName} against ${hardName} side-by-side across top predictions, confidence, and all 10 class probabilities.`,
+        title: isFashion ? "3D AI memory map (1,000 garments)" : "3D AI memory map (1,000 digits)",
+        desc: beginner
+          ? "Every thumbnail is a real test example. Similar shapes cluster together — the glowing blue tile shows where your drawing landed."
+          : "Orbit the 1,000-image 3D Parametric UMAP projection (100/class) and inspect where your live embedding lands.",
       },
       5: {
-        title: "Inside the layers: input → conv → occlusion",
-        desc: isFashion
-          ? "Watch your garment pass through Input, Block1 edges, Block2+pool textures, Block3+pool parts, and 49-patch occlusion sensitivity."
-          : "Watch your digit pass through Input, Conv1 edges, Conv2+pool, Conv3+pool, and 49-patch occlusion sensitivity.",
-      },
-      6: {
-        title: "Neural network X-ray",
-        desc: "Follow the strongest neurons left to right to see what drove the prediction. Click Full screen anytime to inspect all hidden units.",
-      },
-      7: {
-        title: isFashion ? "10,000-garment UMAP projection" : "10,000-digit UMAP projection",
-        desc: "Pan and zoom in 2D, switch to 3D to orbit the embedding space, or toggle Dots / Images to inspect 30 representative samples per class.",
-      },
-      8: {
-        title: "Dual 10×10 error atlas",
-        desc: `Compare ${baseName} vs. ${hardName} on 10,000 test items. Click any off-diagonal cell to inspect highest-confidence mistakes.`,
+        title: "Where AI gets fooled",
+        desc: beginner
+          ? `Compare real test mistakes made by ${baseName} vs. ${hardName}. Click any cell or image to see what tricked the model.`
+          : `Inspect the dual 10×10 confusion matrices and highest-confidence mistakes across 10,000 test items.`,
       },
     };
     return metas[step] || metas[1];
   }
 
-  function getInterstitialMeta(step) {
-    const st = studio ? studio.getState() : { activeMode: "digits" };
-    const isFashion = st.activeMode === "fashion";
-    const item = isFashion ? "garment" : "digit";
-    const items = {
-      1: {
-        title: "Choose your dataset",
-        sub: "Compare handwritten Digits (MNIST) and Fashion garments (Fashion-MNIST) — both run live in your browser.",
-      },
-      2: {
-        title: isFashion ? "Sketch or sample a garment" : "Draw or load a digit",
-        sub: `Hold left-click to draw, hold right-click to erase, or pick a ready-made ${item}.`,
-      },
-      3: {
-        title: "Stress-test with distortions",
-        sub: `Rotate, shift, or add noise to see how the framing and neural network handle messy ${item}s.`,
-      },
-      4: {
-        title: "Two models go head-to-head",
-        sub: isFashion
-          ? "Watch BaseLineFashionCNN duel the Hardened Fashion Cascade and its Weighted Specialist."
-          : "Watch a simple BaselineCNN duel a HardenedCNN on your exact drawing.",
-      },
-      5: {
-        title: "See inside every layer",
-        sub: `Watch your ${item} break down into edges, shapes, parts, and key regions.`,
-      },
-      6: {
-        title: "Follow the active neurons",
-        sub: "Trace the strongest neurons left to right to see what drove the final answer.",
-      },
-      7: {
-        title: "Explore the 10,000-item map",
-        sub: `See where your ${item} lands in 2D or 3D, or switch from dots to real sample images.`,
-      },
-      8: {
-        title: "Inspect real test mistakes",
-        sub: "Compare where each model got tricked on 10,000 test examples side by side.",
-      },
-    };
-    return items[step] || items[1];
-  }
-
-  function clearInterstitialTimers() {
-    if (interstitialCoverTimer) {
-      clearTimeout(interstitialCoverTimer);
-      interstitialCoverTimer = null;
-    }
-    if (interstitialFadeTimer) {
-      clearTimeout(interstitialFadeTimer);
-      interstitialFadeTimer = null;
-    }
-  }
-
-  function hidePhaseInterstitial({ immediate = false, triggerReveal = false } = {}) {
-    clearInterstitialTimers();
-    const coveredCb = interstitialOnCovered;
-    const cb = interstitialOnReveal;
-    interstitialOnCovered = null;
-    interstitialOnReveal = null;
-    interstitialVisible = false;
-
-    // If the user dismissed before the fade-in cover timer completed, switch behind the overlay now
-    if (triggerReveal && coveredCb) {
-      coveredCb();
-    }
-
-    if (!interstitialEl) {
-      if (studio && studio.syncScrollLayout) studio.syncScrollLayout({ resetTop: true });
-      if (triggerReveal && cb) cb();
-      return;
-    }
-
-    if (immediate) {
-      interstitialEl.classList.remove("is-visible");
-      interstitialEl.hidden = true;
-      if (studio && studio.syncScrollLayout) studio.syncScrollLayout({ resetTop: true });
-      if (triggerReveal && cb) cb();
-      return;
-    }
-
-    interstitialEl.classList.remove("is-visible");
-    interstitialFadeTimer = setTimeout(() => {
-      interstitialFadeTimer = null;
-      if (interstitialEl) interstitialEl.hidden = true;
-      if (studio && studio.syncScrollLayout) studio.syncScrollLayout({ resetTop: true });
-      if (triggerReveal && cb) cb();
-    }, 450);
-  }
-
-  function showPhaseInterstitial(step, { onCovered, onReveal } = {}) {
-    clearInterstitialTimers();
-    if (!interstitialEl) {
-      if (onCovered) onCovered();
-      if (onReveal) onReveal();
-      return;
-    }
-
-    const meta = getInterstitialMeta(step);
-    interstitialKickerEl.textContent = `PHASE ${String(step).padStart(2, "0")} OF 0${TOTAL_STEPS}`;
-    interstitialTitleEl.textContent = meta.title;
-    interstitialSubEl.textContent = meta.sub;
-    interstitialOnCovered = onCovered || null;
-    interstitialOnReveal = onReveal || null;
-    interstitialVisible = true;
-
-    interstitialEl.classList.remove("is-visible");
-    interstitialEl.hidden = false;
-
-    // Force reflow so opacity transition starts cleanly
-    void interstitialEl.offsetWidth;
-    interstitialEl.classList.add("is-visible");
-
-    if (interstitialOnCovered) {
-      interstitialCoverTimer = setTimeout(() => {
-        interstitialCoverTimer = null;
-        const coveredCb = interstitialOnCovered;
-        interstitialOnCovered = null;
-        if (coveredCb) coveredCb();
-      }, 450);
-    }
-
-    requestAnimationFrame(() => {
-      interstitialBtn?.focus({ preventScroll: true });
-    });
-  }
-
   function renderProgressAndHeader() {
     if (!cardEl) return;
-    const st = studio ? studio.getState() : { activeMode: "digits", hasInk: false, segmentedCount: 0, cfg: { itemSingular: "digit", itemPlural: "digits" } };
+    const st = studio
+      ? studio.getState()
+      : { activeMode: "digits", hasInk: false, segmentedCount: 0, cfg: { itemSingular: "digit", itemPlural: "digits" } };
     const isFashion = st.activeMode === "fashion";
     const meta = getStepMeta(currentStep);
 
     cardEl.dataset.step = String(currentStep);
-    stepPillEl.textContent = `${String(currentStep).padStart(2, "0")} / 0${TOTAL_STEPS}`;
+    stepPillEl.textContent = `0${currentStep} / 0${TOTAL_STEPS}`;
     modePillEl.textContent = isFashion ? "Fashion · Apparel" : "Digits · MNIST";
     titleEl.textContent = meta.title;
     descEl.textContent = meta.desc;
@@ -520,29 +383,28 @@
         const dot = document.createElement("button");
         dot.type = "button";
         dot.className = `tour-progress__step${s === currentStep ? " is-active" : s < currentStep ? " is-done" : ""}`;
-        dot.title = `Step ${s}: ${getStepMeta(s).title}`;
-        dot.setAttribute("aria-label", `Go to step ${s}`);
+        dot.textContent = CHAPTER_LABELS[s] || `Phase ${s}`;
+        dot.title = `${CHAPTER_LABELS[s]}: ${getStepMeta(s).title}`;
+        dot.setAttribute("aria-label", `Go to ${CHAPTER_LABELS[s]}`);
         dot.addEventListener("click", () => goToStep(s));
         progressEl.appendChild(dot);
       }
     }
 
     prevBtn.disabled = currentStep <= 1;
-    nextBtn.textContent = currentStep >= TOTAL_STEPS ? "Open full studio" : "Next";
+    nextBtn.textContent = currentStep >= TOTAL_STEPS ? "Open full studio" : "Next →";
 
     if (currentStep === 1) {
-      footHintEl.textContent = isFashion
-        ? "Selected: Fashion · Apparel · Press Next to sketch"
-        : "Selected: Digits · MNIST · Press Next to draw";
+      footHintEl.textContent = "Click a dataset card button to start in 1 click";
     } else if (currentStep === 2) {
       footHintEl.textContent = st.hasInk
-        ? `Ready · ${st.segmentedCount} ${st.segmentedCount === 1 ? st.cfg.itemSingular : st.cfg.itemPlural} framed`
-        : "Draw or pick a preset · Next auto-loads a sample";
-    } else if (currentStep === 6) {
-      footHintEl.textContent = "Click any neuron or press Full screen";
-    } else if (currentStep === 7) {
-      footHintEl.textContent = "Toggle Dots / Images & 2D / 3D · Drag & scroll to navigate";
-    } else if (currentStep === 8) {
+        ? `Live · ${st.segmentedCount} ${st.segmentedCount === 1 ? st.cfg.itemSingular : st.cfg.itemPlural} framed`
+        : "Draw, pick a preset, or try the 1-click challenge";
+    } else if (currentStep === 3) {
+      footHintEl.textContent = "Click any top stage card or neuron · Full screen shows all units";
+    } else if (currentStep === 4) {
+      footHintEl.textContent = "Drag to orbit · Scroll to zoom · Toggle 3D/2D or Images/Dots";
+    } else if (currentStep === 5) {
       footHintEl.textContent = "Click any matrix cell to filter mistakes";
     } else {
       footHintEl.textContent = "";
@@ -550,128 +412,28 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Step 5: Progressive Decomposition & Occlusion Spotlight
+  // Phase 3: Synchronized 5-Stage Strip + Left-to-Right X-Ray Trace
   // ---------------------------------------------------------------------------
-  function getDecompStageSpecs() {
-    const st = studio ? studio.getState() : { activeMode: "digits" };
-    const isFashion = st.activeMode === "fashion";
-    return [
-      {
-        idx: 0,
-        canvasId: "decomp-input",
-        gridBlockId: null,
-        label: "Input (28×28)",
-        desc: `Your ${isFashion ? "garment" : "digit"} after center-of-mass framing and scaling to a clean 28×28 grayscale grid.`,
-      },
-      {
-        idx: 1,
-        canvasId: "decomp-conv1",
-        gridBlockId: "conv1-grid-block",
-        label: isFashion ? "Block1 edges (32 @ 28×28)" : "Conv1 edges (24 @ 28×28)",
-        desc: "3×3 filters scan raw pixels to light up directional edges, corners, and stroke boundaries.",
-      },
-      {
-        idx: 2,
-        canvasId: "decomp-conv2",
-        gridBlockId: "conv2-grid-block",
-        label: isFashion ? "Block2 + pool (64 @ 14×14)" : "Conv2 + pool (24 @ 14×14)",
-        desc: "Downsampled 14×14 maps combine simple edges into curves, junctions, and local textures.",
-      },
-      {
-        idx: 3,
-        canvasId: "decomp-conv3",
-        gridBlockId: "conv3-grid-block",
-        label: isFashion ? "Block3 + pool (128 @ 7×7)" : "Conv3 + pool (48 @ 7×7)",
-        desc: "High-level 7×7 feature detectors encode structural parts (loops, collars, sleeves, soles).",
-      },
-      {
-        idx: 4,
-        canvasId: "occlusion-canvas",
-        gridBlockId: null,
-        label: "49-patch Occlusion",
-        desc: "Masks each 4×4 patch in turn: green regions were essential for the prediction; red regions opposed it.",
-      },
-    ];
-  }
-
-  function applyDecompStage(stageIdx, { manual = false } = {}) {
-    if (manual) stopDecompAuto();
-    decompStage = Math.max(0, Math.min(4, stageIdx));
-
-    const specs = getDecompStageSpecs();
-    const spec = specs[decompStage];
-
-    // Update strip card classes
+  function syncPhase3StageHighlight(layerIdx) {
+    // Map X-ray layers 0..5 onto 5-stage decomposition cards 0..4 (layer 4 FC1 & 5 Output map to stage 4 Key Spot)
+    const stageIdx = Math.max(0, Math.min(4, layerIdx));
     const strip = document.getElementById("decomp-strip");
     if (strip) {
       strip.querySelectorAll(".decomp-card").forEach((card, i) => {
-        card.classList.toggle("is-active-stage", i === decompStage);
-        card.classList.toggle("is-revealed", i <= decompStage);
-        card.classList.toggle("is-upcoming", i > decompStage);
+        card.classList.toggle("is-active-stage", i === stageIdx);
+        card.classList.toggle("is-revealed", i <= stageIdx);
+        card.classList.toggle("is-upcoming", i > stageIdx);
       });
     }
-
-    // Update spotlight text & mirror canvas
-    const stageBadge = document.getElementById("tour-decomp-badge");
-    const stageTitle = document.getElementById("tour-decomp-title");
-    const stageDesc = document.getElementById("tour-decomp-desc");
-    const playBtn = document.getElementById("tour-decomp-play");
-    const prevStageBtn = document.getElementById("tour-decomp-prev");
-    const nextStageBtn = document.getElementById("tour-decomp-next");
-
-    if (stageBadge) stageBadge.textContent = `Stage ${decompStage + 1} / 5`;
-    if (stageTitle) stageTitle.textContent = spec.label;
-    if (stageDesc) stageDesc.textContent = spec.desc;
-    if (prevStageBtn) prevStageBtn.disabled = decompStage === 0;
-    if (nextStageBtn) nextStageBtn.disabled = decompStage === 4;
-    if (playBtn) {
-      playBtn.textContent = decompPlaying
-        ? "Pause"
-        : decompStage >= 4
-          ? "Replay sequence"
-          : "Play sequence";
-    }
-
-    syncMirrorCanvas(decompSpotlightCanvas, spec.canvasId);
-
-    // Mount matching top-8 feature map grid underneath (restoring others cleanly)
-    const gridSlot = document.getElementById("tour-decomp-grid-slot");
-    if (gridSlot) {
-      ["conv1-grid-block", "conv2-grid-block", "conv3-grid-block"].forEach((id) => {
-        if (id !== spec.gridBlockId) restoreNode(id);
+    const syncBar = document.getElementById("tour-brain-sync");
+    if (syncBar) {
+      syncBar.querySelectorAll(".tour-brain-sync__node").forEach((node, i) => {
+        node.classList.toggle("is-active", i === stageIdx);
+        node.classList.toggle("is-done", i < stageIdx);
       });
-      if (spec.gridBlockId) {
-        gridSlot.hidden = false;
-        mountNode(spec.gridBlockId, gridSlot);
-      } else {
-        gridSlot.hidden = true;
-      }
-      if (studio && studio.syncScrollLayout) studio.syncScrollLayout();
     }
   }
 
-  function startDecompAuto() {
-    stopDecompAuto();
-    if (decompStage >= 4) decompStage = 0;
-    decompPlaying = true;
-    applyDecompStage(decompStage);
-    decompAutoTimer = setInterval(() => {
-      if (!active || currentStep !== 5) {
-        stopDecompAuto();
-        return;
-      }
-      if (decompStage >= 4) {
-        stopDecompAuto();
-        applyDecompStage(4);
-        return;
-      }
-      applyDecompStage(decompStage + 1);
-    }, 2300);
-  }
-
-  // ---------------------------------------------------------------------------
-  // Step 6: Left-to-Right Active Neuron Decision Trace
-  // ---------------------------------------------------------------------------
   function renderTraceLayer(layerIdx, { manual = false } = {}) {
     if (manual) stopTraceAuto();
     traceData = studio ? studio.computeActiveNeuronTrace() : null;
@@ -680,21 +442,20 @@
 
     if (!traceData || traceData.length === 0) {
       traceCard.innerHTML =
-        '<div class="empty-note mono">Run a drawing or preset to trace active neurons left to right.</div>';
+        '<div class="empty-note mono">Draw or pick a sample to trace active neurons left to right.</div>';
       return;
     }
 
     traceLayer = Math.max(0, Math.min(traceData.length - 1, layerIdx));
     const item = traceData[traceLayer];
+    syncPhase3StageHighlight(traceLayer);
 
-    // Silently highlight the winning neuron in the graph (without covering the compact graph with the drawer)
     if (studio && !studio.getState().isInspectorOpen) {
       isProgrammaticNeuronSelect = true;
       studio.highlightNeuronSilent(item.layerIdx, item.realIdx);
       isProgrammaticNeuronSelect = false;
     }
 
-    // Update breadcrumb pills
     const pillsEl = document.getElementById("tour-trace-pills");
     if (pillsEl) {
       pillsEl.innerHTML = "";
@@ -709,7 +470,6 @@
       });
     }
 
-    // Update explanation row
     const thumbCanvas = document.getElementById("tour-trace-thumb");
     const idEl = document.getElementById("tour-trace-id");
     const actEl = document.getElementById("tour-trace-act");
@@ -748,7 +508,7 @@
     tracePlaying = true;
     renderTraceLayer(traceLayer);
     traceAutoTimer = setInterval(() => {
-      if (!active || currentStep !== 6) {
+      if (!active || currentStep !== 3) {
         stopTraceAuto();
         return;
       }
@@ -758,20 +518,50 @@
         return;
       }
       renderTraceLayer(traceLayer + 1);
-    }, 2800);
+    }, 2400);
   }
 
   // ---------------------------------------------------------------------------
-  // Step Rendering (Mount Live Elements into Compact Card)
+  // Step Rendering (Mount Live Elements into 5-Phase Tour Card)
   // ---------------------------------------------------------------------------
-  function buildStepBody(step, { deferAutoStart = false } = {}) {
+  function buildStepBody(step) {
     bodyEl.innerHTML = "";
 
+    // PHASE 1: Concept + Dataset Chooser (1-click launch)
     if (step === 1) {
+      const conceptStrip = document.createElement("div");
+      conceptStrip.className = "tour-concept-strip";
+      conceptStrip.innerHTML = `
+        <div class="tour-concept-step">
+          <span class="tour-concept-num mono">1</span>
+          <div class="tour-concept-text">
+            <strong>Draw or pick</strong>
+            <span>Sketch a digit or garment (or pick a real test example).</span>
+          </div>
+        </div>
+        <div class="tour-concept-step">
+          <span class="tour-concept-num mono">2</span>
+          <div class="tour-concept-text">
+            <strong>Two AIs duel</strong>
+            <span>See a simple AI vs. a hardened AI try to recognize it live.</span>
+          </div>
+        </div>
+        <div class="tour-concept-step">
+          <span class="tour-concept-num mono">3</span>
+          <div class="tour-concept-text">
+            <strong>Look inside the brain</strong>
+            <span>Trace edges, parts, and neurons to see why the AI guessed that.</span>
+          </div>
+        </div>
+      `;
+      bodyEl.appendChild(conceptStrip);
+
       const grid = document.createElement("div");
       grid.className = "tour-ds-grid";
       grid.setAttribute("role", "radiogroup");
       grid.setAttribute("aria-label", "Choose dataset");
+
+      const beginner = isBeginnerMode();
 
       ["digits", "fashion"].forEach((mode) => {
         const cfg = DATASET_CARDS[mode];
@@ -810,7 +600,7 @@
 
         const metaEl = document.createElement("p");
         metaEl.className = "tour-ds-meta mono";
-        metaEl.textContent = cfg.meta;
+        metaEl.textContent = beginner ? cfg.beginnerMeta : cfg.techMeta;
 
         const samplesGrid = document.createElement("div");
         samplesGrid.className = "tour-ds-samples";
@@ -833,6 +623,16 @@
           samplesGrid.appendChild(tile);
         }
 
+        const ctaBtn = document.createElement("button");
+        ctaBtn.type = "button";
+        ctaBtn.className = "btn btn--sm btn--primary tour-ds-cta";
+        ctaBtn.textContent = cfg.cta;
+        ctaBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (studio) studio.switchMode(mode);
+          goToStep(2);
+        });
+
         const selectDataset = () => {
           if (studio) studio.switchMode(mode);
           syncDatasetCardsSelection();
@@ -843,11 +643,12 @@
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             e.stopPropagation();
-            selectDataset();
+            if (studio) studio.switchMode(mode);
+            goToStep(2);
           }
         });
 
-        card.append(head, metaEl, samplesGrid);
+        card.append(head, metaEl, samplesGrid, ctaBtn);
         grid.appendChild(card);
 
         loadDatasetPreview(mode).then((loaded) => {
@@ -862,6 +663,7 @@
       return;
     }
 
+    // PHASE 2: Merged Canvas + Stress-Test + Live Model Duel
     if (step === 2) {
       const grid = document.createElement("div");
       grid.className = "tour-two-col";
@@ -871,131 +673,41 @@
       mountNode("canvas-panel-head", left);
       mountNode("canvas-frame", left);
       mountNode("canvas-brush-controls", left);
-
-      const right = document.createElement("div");
-      right.className = "tour-stack";
-      mountNode("block-presets", right);
-      mountNode("block-seg-strip", right);
-
-      grid.append(left, right);
-      bodyEl.appendChild(grid);
-      return;
-    }
-
-    if (step === 3) {
-      const grid = document.createElement("div");
-      grid.className = "tour-two-col";
-
-      const left = document.createElement("div");
-      left.className = "tour-stack";
-      const previewBox = document.createElement("div");
-      previewBox.className = "tour-distort-preview";
-      const lbl = document.createElement("div");
-      lbl.className = "subblock__label";
-      lbl.innerHTML = '<span>Live 28×28 model input</span><span class="mono">Distorted tensor</span>';
-      distortMirrorCanvas = document.createElement("canvas");
-      distortMirrorCanvas.width = 28;
-      distortMirrorCanvas.height = 28;
-      distortMirrorCanvas.className = "tour-distort-preview__canvas";
-      previewBox.append(lbl, distortMirrorCanvas);
-      left.appendChild(previewBox);
+      mountNode("block-presets", left);
       mountNode("block-seg-strip", left);
+      mountNode("block-distort", left);
 
       const right = document.createElement("div");
       right.className = "tour-stack";
-      mountNode("block-distort", right);
+      const isFashion = studio ? studio.getState().activeMode === "fashion" : false;
+      const ahaBar = document.createElement("div");
+      ahaBar.className = "tour-aha-bar";
+      ahaBar.innerHTML = `
+        <div class="tour-aha-copy">
+          <strong>${isFashion ? "Try a tricky garment" : "See why Hardened AI wins"}</strong>
+          <div>${isFashion ? "Load a real Shirt/Coat example and watch the Specialist gate." : "Watch a tilted 7 break Simple AI while Hardened AI holds steady."}</div>
+        </div>
+        <button class="btn btn--sm btn--accent-soft" id="tour-aha-btn" type="button">
+          ${isFashion ? "⚡ Try tricky garment" : "⚡ Watch tilt break Simple AI"}
+        </button>
+      `;
+      right.appendChild(ahaBar);
+      mountNode("panel-duel", right);
+      mountNode("duel-probs-wrap", right);
 
       grid.append(left, right);
       bodyEl.appendChild(grid);
-      renderDistortPreview();
-      return;
-    }
 
-    if (step === 4) {
-      const wrap = document.createElement("div");
-      wrap.className = "tour-stack";
-      const pillsSlot = document.createElement("div");
-      pillsSlot.className = "tour-inline-pills";
-      mountNode("xray-digit-pills", pillsSlot);
-      wrap.appendChild(pillsSlot);
-      mountNode("panel-duel", wrap);
-      bodyEl.appendChild(wrap);
-      return;
-    }
-
-    if (step === 5) {
-      const wrap = document.createElement("div");
-      wrap.className = "tour-stack";
-
-      const pillsSlot = document.createElement("div");
-      pillsSlot.className = "tour-inline-pills";
-      mountNode("xray-digit-pills", pillsSlot);
-      wrap.appendChild(pillsSlot);
-
-      const strip = mountNode("decomp-strip", wrap);
-      if (strip) {
-        strip.querySelectorAll(".decomp-card").forEach((card, i) => {
-          card.onclick = () => applyDecompStage(i, { manual: true });
-        });
-      }
-
-      const spotlight = document.createElement("div");
-      spotlight.className = "tour-decomp-spotlight";
-      decompSpotlightCanvas = document.createElement("canvas");
-      decompSpotlightCanvas.width = 28;
-      decompSpotlightCanvas.height = 28;
-      decompSpotlightCanvas.className = "tour-decomp-spotlight__canvas";
-
-      const info = document.createElement("div");
-      info.className = "tour-decomp-spotlight__info";
-      info.innerHTML = `
-        <div class="tour-decomp-spotlight__head">
-          <span class="tour-step-pill mono" id="tour-decomp-badge">Stage 1 / 5</span>
-          <h3 class="tour-decomp-spotlight__title" id="tour-decomp-title">Input (28×28)</h3>
-        </div>
-        <p class="tour-decomp-spotlight__desc" id="tour-decomp-desc"></p>
-        <div class="tour-decomp-spotlight__actions">
-          <button class="btn btn--sm" id="tour-decomp-prev" type="button">Prev stage</button>
-          <button class="btn btn--sm btn--accent-soft" id="tour-decomp-play" type="button">Pause</button>
-          <button class="btn btn--sm" id="tour-decomp-next" type="button">Next stage</button>
-        </div>
-      `;
-      spotlight.append(decompSpotlightCanvas, info);
-      wrap.appendChild(spotlight);
-
-      const gridSlot = document.createElement("div");
-      gridSlot.id = "tour-decomp-grid-slot";
-      gridSlot.className = "tour-decomp-grid-slot";
-      gridSlot.hidden = true;
-      wrap.appendChild(gridSlot);
-
-      bodyEl.appendChild(wrap);
-
-      document.getElementById("tour-decomp-prev")?.addEventListener("click", () => {
-        applyDecompStage(decompStage - 1, { manual: true });
-      });
-      document.getElementById("tour-decomp-next")?.addEventListener("click", () => {
-        applyDecompStage(decompStage + 1, { manual: true });
-      });
-      document.getElementById("tour-decomp-play")?.addEventListener("click", () => {
-        if (decompPlaying) {
-          stopDecompAuto();
-          applyDecompStage(decompStage);
-        } else {
-          startDecompAuto();
+      document.getElementById("tour-aha-btn")?.addEventListener("click", () => {
+        if (studio && typeof studio.animateDistortionDemo === "function") {
+          studio.animateDistortionDemo();
         }
       });
-
-      decompStage = 0;
-      if (deferAutoStart) {
-        applyDecompStage(0);
-      } else {
-        startDecompAuto();
-      }
       return;
     }
 
-    if (step === 6) {
+    // PHASE 3: Merged 5-Stage Decomposition + Neural Network X-Ray + Optional Filter Drawer
+    if (step === 3) {
       const wrap = document.createElement("div");
       wrap.className = "tour-stack";
 
@@ -1006,6 +718,21 @@
       wrap.appendChild(toolbar);
 
       mountNode("xray-specialist-note", wrap);
+
+      const strip = mountNode("decomp-strip", wrap);
+      if (strip) {
+        strip.querySelectorAll(".decomp-card").forEach((card, i) => {
+          card.onclick = () => renderTraceLayer(i, { manual: true });
+        });
+      }
+
+      const syncTrack = document.createElement("div");
+      syncTrack.id = "tour-brain-sync";
+      syncTrack.className = "tour-brain-sync";
+      syncTrack.setAttribute("aria-hidden", "true");
+      syncTrack.innerHTML = '<div class="tour-brain-sync__node"></div>'.repeat(5);
+      wrap.appendChild(syncTrack);
+
       mountNode("nn-graph-wrap", wrap);
 
       const traceCard = document.createElement("div");
@@ -1034,6 +761,19 @@
         </div>
       `;
       wrap.appendChild(traceCard);
+
+      const mapsDrawer = document.createElement("details");
+      mapsDrawer.className = "tour-maps-drawer";
+      const summary = document.createElement("summary");
+      summary.textContent = "Inspect top-8 filter maps (Layers 1–3)";
+      const mapsGrid = document.createElement("div");
+      mapsGrid.className = "xray-maps-row";
+      mountNode("conv1-grid-block", mapsGrid);
+      mountNode("conv2-grid-block", mapsGrid);
+      mountNode("conv3-grid-block", mapsGrid);
+      mapsDrawer.append(summary, mapsGrid);
+      wrap.appendChild(mapsDrawer);
+
       bodyEl.appendChild(wrap);
 
       document.getElementById("tour-trace-prev")?.addEventListener("click", () => {
@@ -1059,17 +799,20 @@
       });
 
       traceLayer = 0;
-      if (deferAutoStart) {
-        renderTraceLayer(0);
-      } else {
-        startTraceAuto();
-      }
+      startTraceAuto();
       return;
     }
 
-    if (step === 7) {
+    // PHASE 4: 3D AI Memory Map (auto-orbiting 1,000-image UMAP)
+    if (step === 4) {
       const wrap = document.createElement("div");
       wrap.className = "tour-stack";
+      const callout = document.createElement("div");
+      callout.className = "tour-umap-callout";
+      callout.textContent =
+        "Similar shapes cluster together in 3D space — the glowing blue tile shows exactly where your drawing landed.";
+      wrap.appendChild(callout);
+
       const pillsSlot = document.createElement("div");
       pillsSlot.className = "tour-inline-pills";
       mountNode("xray-digit-pills", pillsSlot);
@@ -1077,12 +820,18 @@
       mountNode("umap-block", wrap);
       bodyEl.appendChild(wrap);
       requestAnimationFrame(() => {
-        if (studio) studio.renderUmap();
+        if (studio) {
+          studio.renderUmap();
+          if (typeof studio.setUmapAutoSpin === "function") {
+            studio.setUmapAutoSpin(true);
+          }
+        }
       });
       return;
     }
 
-    if (step === 8) {
+    // PHASE 5: Compact Error Atlas
+    if (step === 5) {
       const wrap = document.createElement("div");
       wrap.className = "tour-stack";
       mountNode("atlas-toolbar", wrap);
@@ -1092,11 +841,31 @@
     }
   }
 
+  function animateStepTransition(direction) {
+    if (!bodyEl || typeof window.gsap === "undefined") return;
+    if (currentStep === 5) {
+      window.gsap.fromTo(
+        bodyEl,
+        { opacity: 0 },
+        { opacity: 1, duration: 0.18, ease: "power2.out", clearProps: "opacity" }
+      );
+      return;
+    }
+    const dx = direction < 0 ? -18 : 18;
+    window.gsap.fromTo(
+      bodyEl,
+      { opacity: 0, x: dx },
+      { opacity: 1, x: 0, duration: 0.24, ease: "power2.out", clearProps: "transform,opacity" }
+    );
+  }
+
   async function goToStep(step) {
     if (!active) return;
+    const prevStep = currentStep;
     const clamped = Math.max(1, Math.min(TOTAL_STEPS, step));
+    const direction = clamped >= currentStep ? 1 : -1;
 
-    if (clamped >= 3 && studio && !studio.getState().hasInk) {
+    if (clamped >= 2 && studio && !studio.getState().hasInk) {
       await ensureSampleLoadedIfEmpty();
     }
 
@@ -1107,31 +876,22 @@
       await studio.exitUmapFullscreen();
     }
 
-    const previousStep = currentStep;
-    showPhaseInterstitial(clamped, {
-      onCovered: () => {
-        if (!active || currentStep !== previousStep) return;
-        revealStep(clamped, { deferAutoStart: true });
-      },
-      onReveal: () => {
-        if (!active || currentStep !== clamped) return;
-        startStepAutoPlay(clamped);
-      },
-    });
+    revealStep(clamped);
+    animateStepTransition(direction);
+    if (prevStep !== clamped) {
+      playPhaseSting(prevStep, clamped);
+    }
   }
 
-  function startStepAutoPlay(step) {
-    if (step === 5) startDecompAuto();
-    else if (step === 6) startTraceAuto();
-  }
-
-  function revealStep(step, { deferAutoStart = false } = {}) {
+  function revealStep(step) {
     clearStepTimers();
-    if (currentStep === 6 && step !== 6 && studio) {
+    if (currentStep === 3 && step !== 3 && studio) {
       studio.clearNeuronSelection();
     }
+    if (currentStep === 4 && step !== 4 && studio && typeof studio.setUmapAutoSpin === "function") {
+      studio.setUmapAutoSpin(false);
+    }
 
-    // Clear onclick handlers attached to #decomp-strip cards
     const strip = document.getElementById("decomp-strip");
     if (strip) {
       strip.querySelectorAll(".decomp-card").forEach((card) => {
@@ -1140,27 +900,22 @@
       });
     }
 
-    distortMirrorCanvas = null;
-    decompSpotlightCanvas = null;
-
-    const wasStep7 = currentStep === 7;
+    const wasStep4 = currentStep === 4;
     restoreAllNodes();
-    if (wasStep7 && step !== 7 && studio) {
+    if (wasStep4 && step !== 4 && studio) {
       requestAnimationFrame(() => studio.renderUmap());
     }
     currentStep = step;
+    if (studio && typeof studio.setAmbientContext === "function") {
+      studio.setAmbientContext(`tour-${step}`);
+    }
     renderProgressAndHeader();
-    buildStepBody(currentStep, { deferAutoStart });
+    buildStepBody(currentStep);
     if (studio && studio.setLenisEnabled) studio.setLenisEnabled(true);
     if (studio && studio.syncScrollLayout) studio.syncScrollLayout({ resetTop: true });
 
-    // Ensure occlusion map is fresh when entering Step 5
-    if (currentStep === 5 && studio && studio.getState().hasInk) {
+    if (currentStep === 3 && studio && studio.getState().hasInk) {
       studio.scheduleInference(true);
-    }
-
-    if (!deferAutoStart) {
-      startStepAutoPlay(currentStep);
     }
   }
 
@@ -1181,26 +936,30 @@
     if (studio) studio.setLenisEnabled(true);
 
     renderProgressAndHeader();
-    buildStepBody(1, { deferAutoStart: true });
+    buildStepBody(1);
+    if (studio && typeof studio.setAmbientContext === "function") {
+      studio.setAmbientContext("tour-1");
+    }
     if (studio && studio.syncScrollLayout) {
       studio.syncScrollLayout({ resetTop: true });
     } else {
       window.scrollTo({ top: 0, behavior: "auto" });
     }
-    showPhaseInterstitial(1);
   }
 
   async function stop({ revealStudio = true, markSeen: shouldMark = true } = {}) {
     if (!active) return;
     active = false;
     clearStepTimers();
-    hidePhaseInterstitial({ immediate: true, triggerReveal: false });
 
     if (studio && studio.getState().isFullscreen) {
       await studio.exitNnFullscreen();
     }
     if (studio && studio.getState().isUmapFullscreen && studio.exitUmapFullscreen) {
       await studio.exitUmapFullscreen();
+    }
+    if (studio && typeof studio.setUmapAutoSpin === "function") {
+      studio.setUmapAutoSpin(false);
     }
     if (studio) {
       studio.clearNeuronSelection();
@@ -1214,22 +973,30 @@
       });
     }
 
-    distortMirrorCanvas = null;
-    decompSpotlightCanvas = null;
-    const wasStep7 = currentStep === 7;
+    const wasStep4 = currentStep === 4;
     restoreAllNodes();
-    if (wasStep7 && studio) {
+    if (wasStep4 && studio) {
       requestAnimationFrame(() => studio.renderUmap());
     }
 
     if (shellEl) shellEl.hidden = true;
     document.body.classList.remove("tour-active");
+    if (stingTimer) {
+      clearTimeout(stingTimer);
+      stingTimer = null;
+    }
+    if (stingBannerEl) stingBannerEl.classList.remove("is-visible");
+    if (studio && typeof studio.setAmbientContext === "function") {
+      studio.setAmbientContext("studio");
+    }
 
     if (shouldMark && markSeenOnExit) {
       markSeen();
     }
 
     if (revealStudio && studio) {
+      if (typeof studio.setLeftDrawerTab === "function") studio.setLeftDrawerTab("samples");
+      if (typeof studio.setStudioTab === "function") studio.setStudioTab("xray");
       studio.setLenisEnabled(true);
       if (studio.syncScrollLayout) studio.syncScrollLayout({ resetTop: true });
       studio.revealFullStudio();
@@ -1257,40 +1024,12 @@
       stop({ revealStudio: true, markSeen: true });
     });
 
-    interstitialBtn?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (interstitialVisible) {
-        hidePhaseInterstitial({ immediate: false, triggerReveal: true });
-      }
-    });
-
-    const IGNORED_INTERSTITIAL_KEYS = new Set([
-      "Shift",
-      "Control",
-      "Alt",
-      "Meta",
-      "CapsLock",
-      "NumLock",
-      "ScrollLock",
-      "Dead",
-      "OS",
-      "Fn",
-      "AltGraph",
-    ]);
-
     window.addEventListener(
       "keydown",
       (e) => {
         if (!active) return;
-        if (interstitialVisible) {
-          if (e.repeat || IGNORED_INTERSTITIAL_KEYS.has(e.key)) return;
-          e.preventDefault();
-          e.stopPropagation();
-          hidePhaseInterstitial({ immediate: false, triggerReveal: true });
-          return;
-        }
         if (e.altKey || e.ctrlKey || e.metaKey) return;
-        if (studio && studio.getState().isFullscreen) return;
+        if (studio && (studio.getState().isFullscreen || studio.getState().isUmapFullscreen)) return;
 
         const tag = document.activeElement ? document.activeElement.tagName : "";
         if (
@@ -1318,49 +1057,54 @@
     window.addEventListener("featurescope:inference", () => {
       if (!active) return;
       renderProgressAndHeader();
-      if (currentStep === 3) renderDistortPreview();
-      if (currentStep === 5) applyDecompStage(decompStage);
-      if (currentStep === 6) renderTraceLayer(traceLayer);
-      if (currentStep === 7 && studio) requestAnimationFrame(() => studio.renderUmap());
-    });
-
-    window.addEventListener("featurescope:occlusion", () => {
-      if (!active || currentStep !== 5) return;
-      const spec = getDecompStageSpecs()[decompStage];
-      if (spec && spec.canvasId === "occlusion-canvas") {
-        syncMirrorCanvas(decompSpotlightCanvas, "occlusion-canvas");
-      }
+      if (currentStep === 3) renderTraceLayer(traceLayer);
+      if (currentStep === 4 && studio) requestAnimationFrame(() => studio.renderUmap());
     });
 
     window.addEventListener("featurescope:modechange", () => {
       if (!active) return;
       renderProgressAndHeader();
       if (currentStep === 1) syncDatasetCardsSelection();
-      if (currentStep === 5) applyDecompStage(decompStage);
-      if (currentStep === 6) {
+      if (currentStep === 3) {
         traceLayer = 0;
         renderTraceLayer(0);
       }
-      if (currentStep === 7 && studio) requestAnimationFrame(() => studio.renderUmap());
-      if (currentStep === 8 && studio) studio.renderAtlas();
+      if (currentStep === 4 && studio) requestAnimationFrame(() => studio.renderUmap());
+      if (currentStep === 5 && studio) studio.renderAtlas();
       if (studio && studio.syncScrollLayout) studio.syncScrollLayout();
     });
 
+    window.addEventListener("featurescope:complexitychange", () => {
+      if (!active) return;
+      renderProgressAndHeader();
+      if (currentStep === 1) {
+        const beginner = isBeginnerMode();
+        bodyEl?.querySelectorAll(".tour-ds-card[data-dataset-choice]").forEach((card) => {
+          const mode = card.dataset.datasetChoice;
+          const metaEl = card.querySelector(".tour-ds-meta");
+          if (metaEl && DATASET_CARDS[mode]) {
+            metaEl.textContent = beginner ? DATASET_CARDS[mode].beginnerMeta : DATASET_CARDS[mode].techMeta;
+          }
+        });
+      }
+      if (currentStep === 3) renderTraceLayer(traceLayer);
+    });
+
     window.addEventListener("featurescope:stagechange", () => {
-      if (!active || currentStep !== 6) return;
+      if (!active || currentStep !== 3) return;
       renderTraceLayer(traceLayer);
     });
 
     window.addEventListener("featurescope:atlasready", () => {
       if (!active) return;
-      if (currentStep === 6) renderTraceLayer(traceLayer);
-      if (currentStep === 7 && studio) requestAnimationFrame(() => studio.renderUmap());
-      if (currentStep === 8 && studio) studio.renderAtlas();
+      if (currentStep === 3) renderTraceLayer(traceLayer);
+      if (currentStep === 4 && studio) requestAnimationFrame(() => studio.renderUmap());
+      if (currentStep === 5 && studio) studio.renderAtlas();
       if (studio && studio.syncScrollLayout) studio.syncScrollLayout();
     });
 
     window.addEventListener("featurescope:neuronselect", (e) => {
-      if (!active || currentStep !== 6 || isProgrammaticNeuronSelect) return;
+      if (!active || currentStep !== 3 || isProgrammaticNeuronSelect) return;
       const sel = e.detail && e.detail.selection;
       if (sel) stopTraceAuto();
     });

@@ -212,8 +212,8 @@ const MODE_CONFIGS = {
       umap3d: "./models/umap3d_digits.json?v=fs1",
       umapSpritesJson: "./models/umap_sprites_digits.json?v=fs3",
       umapSpritesImg: "./models/umap_sprites_digits.png?v=fs3",
-      umapDenseJson: "./models/umap_dense_digits.json?v=fs1",
-      umapDenseImg: "./models/umap_dense_digits.png?v=fs1",
+      umapDenseJson: "./models/umap_dense_digits.json?v=fs3",
+      umapDenseImg: "./models/umap_dense_digits.png?v=fs3",
     },
     normalizeInput: true,
     eraseValue: NORM_BLACK,
@@ -291,8 +291,8 @@ const MODE_CONFIGS = {
       umap3d: "./models/umap3d_fashion.json?v=fs1",
       umapSpritesJson: "./models/umap_sprites_fashion.json?v=fs3",
       umapSpritesImg: "./models/umap_sprites_fashion.png?v=fs3",
-      umapDenseJson: "./models/umap_dense_fashion.json?v=fs1",
-      umapDenseImg: "./models/umap_dense_fashion.png?v=fs1",
+      umapDenseJson: "./models/umap_dense_fashion.json?v=fs3",
+      umapDenseImg: "./models/umap_dense_fashion.png?v=fs3",
     },
     normalizeInput: false, // RAW [0.0, 1.0] float32 — NO mean/std normalization!
     eraseValue: 0.0,
@@ -443,10 +443,16 @@ function initSmoothScrollAndAnimations() {
       const target = link.getAttribute("data-scroll-to");
       if (!target) return;
       e.preventDefault();
+      if (target === "#xray-panel") {
+        setStudioTab("xray");
+      } else if (target === "#atlas") {
+        setStudioTab("atlas");
+      }
+      const scrollDest = target === "#xray-panel" || target === "#atlas" ? "#lab" : target;
       if (lenisInstance) {
-        lenisInstance.scrollTo(target, { offset: -20 });
+        lenisInstance.scrollTo(scrollDest, { offset: -20 });
       } else {
-        document.querySelector(target)?.scrollIntoView({ behavior: "smooth" });
+        document.querySelector(scrollDest)?.scrollIntoView({ behavior: "smooth" });
       }
     });
   });
@@ -565,21 +571,35 @@ const nnGraph =
       })
     : null;
 
+let lastUmapPoints = [];
+let lastUmapActiveIdx = 0;
+let umapFocusMode = "top3"; // "top3" | "all" | "custom"
+let umapFocusedClasses = new Set();
+let umapShowTethers = true;
+let lastHighDSim = null;
+let ambientEngine = null;
+
 const umapLegendEl = document.getElementById("umap-legend");
 function buildUmapLegend() {
   if (!umapLegendEl) return;
   umapLegendEl.innerHTML = "";
   CLASS_COLORS.forEach((col, d) => {
-    const chip = document.createElement("span");
-    chip.className = "umap-chip";
-    chip.title = getClassName(d);
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "umap-chip umap-chip--filter";
+    chip.dataset.cls = String(d);
+    chip.title = `Click to isolate ${getClassName(d)} (click again to clear)`;
     chip.innerHTML = `<i style="background:${col}"></i>${getClassName(d)}`;
+    chip.addEventListener("click", () => {
+      toggleUmapClassFocus(d);
+    });
     umapLegendEl.appendChild(chip);
   });
   const errChip = document.createElement("span");
   errChip.className = "umap-chip";
   errChip.innerHTML = `<i style="background:#e5484d"></i>Mistakes`;
   umapLegendEl.appendChild(errChip);
+  syncUmapLegendFocusUi();
 }
 buildUmapLegend();
 
@@ -898,6 +918,12 @@ async function ensureModeLoaded(mode) {
     // Start 2D & 3D UMAP atlases immediately in parallel so 3D embedding is always ready without waiting for ONNX or drawing
     const atlasTask = ensureAtlasLoaded(mode);
     ensureUmap3dLoaded(mode);
+    if (umapDisplayMode === "images") {
+      ensureUmapDenseSpritesLoaded(mode);
+    }
+    if (umapViewMode === "3d" && activeMode === mode) {
+      syncUmap3dDataset(mode);
+    }
 
     // Only download browser WASM ONNX sessions if FastAPI backend is not connected
     if (!apiState.connected) {
@@ -1164,6 +1190,14 @@ function resetReadouts() {
   if (cascadeRow) cascadeRow.hidden = true;
   const cascadeDetail = document.getElementById("hard-cascade-detail");
   if (cascadeDetail) cascadeDetail.textContent = "";
+
+  const agreeBadge = document.getElementById("duel-agree-badge");
+  if (agreeBadge) {
+    agreeBadge.hidden = true;
+    agreeBadge.classList.remove("is-diff");
+  }
+  const top3Strip = document.getElementById("duel-top3-strip");
+  if (top3Strip) top3Strip.innerHTML = "";
 
   document.getElementById("latency-readout").textContent = "— ms";
   document.getElementById("occlusion-ms").textContent = "49× map";
@@ -1582,6 +1616,46 @@ function updateActiveItemViews(batch, runOccNow = false) {
     probRows[d].row.classList.toggle("is-top", d === activeWinClass);
   }
 
+  // Live Agreement Badge & Top-3 Compact Probability Strip
+  const agreeBadge = document.getElementById("duel-agree-badge");
+  if (agreeBadge && batch.baseProbsAll && hardProbsActive) {
+    const bTopCls = argmax(baseProbsActive);
+    const hTopCls = argmax(hardProbsActive);
+    agreeBadge.hidden = false;
+    if (bTopCls === hTopCls) {
+      agreeBadge.classList.remove("is-diff");
+      agreeBadge.textContent = "✓ Both agree";
+    } else {
+      agreeBadge.classList.add("is-diff");
+      agreeBadge.textContent =
+        uiComplexity === "beginner" ? "⚡ Hardened AI differs" : "⚡ Models disagree";
+    }
+  } else if (agreeBadge) {
+    agreeBadge.hidden = true;
+  }
+
+  const top3Strip = document.getElementById("duel-top3-strip");
+  if (top3Strip) {
+    const ranked = Array.from({ length: 10 }, (_, idx) => ({
+      idx,
+      prob: hardProbsActive ? hardProbsActive[idx] : baseProbsActive[idx],
+    }))
+      .sort((a, b) => b.prob - a.prob)
+      .slice(0, 3);
+    top3Strip.innerHTML = ranked
+      .map(
+        (item, rankIdx) =>
+          `<div class="duel-top3-chip${rankIdx === 0 ? " is-top" : ""}">` +
+          `<div class="duel-top3-chip__row">` +
+          `<span class="duel-top3-chip__lbl">${getClassName(item.idx)}</span>` +
+          `<span class="duel-top3-chip__pct mono">${(item.prob * 100).toFixed(0)}%</span>` +
+          `</div>` +
+          `<div class="duel-top3-chip__bar"><div class="duel-top3-chip__fill" style="transform:scaleX(${Math.min(1, Math.max(0, item.prob)).toFixed(3)})"></div></div>` +
+          `</div>`
+      )
+      .join("");
+  }
+
   // Decomposition strip & 6-layer interactive neural network graph
   const activeImg = batch.processed[activeItemIdx].img01;
   const activeProbs = hardProbsActive || baseProbsActive;
@@ -1616,6 +1690,9 @@ function updateActiveItemViews(batch, runOccNow = false) {
     for (let i = 0; i < N; i++) {
       const pArr = batch.hardProbsAll[i];
       const img01 = batch.processed && batch.processed[i] ? batch.processed[i].img01 : null;
+      const top3ProbClasses = Array.from({ length: 10 }, (_, c) => c)
+        .sort((a, b) => (pArr[b] || 0) - (pArr[a] || 0))
+        .slice(0, 3);
       points.push({
         x: batch.umapXYAll[i * 2],
         y: batch.umapXYAll[i * 2 + 1],
@@ -1624,6 +1701,9 @@ function updateActiveItemViews(batch, runOccNow = false) {
             ? batch.embeddingAll.subarray(i * embDim, (i + 1) * embDim)
             : null,
         thumbCanvas: createThumbCanvasFromImg01(img01),
+        pred: argmax(pArr),
+        probs: pArr,
+        top3ProbClasses,
         label: getClassName(argmax(pArr)),
         idx: i,
       });
@@ -1631,6 +1711,9 @@ function updateActiveItemViews(batch, runOccNow = false) {
     const enriched = projectLivePoints3d(points, activeMode);
     updateUmapCoordsLabel(enriched, activeItemIdx);
     renderUmapPoints(enriched, activeItemIdx);
+    if (ambientEngine && enriched[activeItemIdx] && typeof enriched[activeItemIdx].pred === "number") {
+      ambientEngine.triggerInferencePulse(CLASS_COLORS[enriched[activeItemIdx].pred]);
+    }
   }
 
   if (runOccNow) {
@@ -1997,7 +2080,8 @@ async function scheduleInference(withOcclusion = false) {
     }
 
     document.getElementById("latency-readout").textContent = `${totalMs.toFixed(2)} ms`;
-    document.getElementById("hero-latency").textContent = `${totalMs.toFixed(1)} ms`;
+    const heroLatencyEl = document.getElementById("hero-latency");
+    if (heroLatencyEl) heroLatencyEl.textContent = `${totalMs.toFixed(1)} ms`;
 
     lastBatchResult = {
       mode: modeAtStart,
@@ -2037,19 +2121,113 @@ async function scheduleInference(withOcclusion = false) {
 }
 
 // ---------------------------------------------------------------------------
-// 6. Live 10,000-Sample Parametric UMAP Radar Renderer (Navigable 2D + WebGL 3D)
+// 6. Live 10,000-Sample Parametric UMAP Renderer (Navigable 2D + WebGL 3D)
 // ---------------------------------------------------------------------------
 const UMAP3D = window.FeatureScopeUmap3D || null;
-let lastUmapPoints = [];
-let lastUmapActiveIdx = 0;
-let umapViewMode = "2d"; // "2d" | "3d"
-let umapDisplayMode = "dots"; // "dots" | "images"
+const UMAP_RADAR = window.FeatureScopeRadar || null;
+let umapViewMode = "3d"; // "2d" | "3d"
+let umapDisplayMode = "images"; // "dots" | "images"
 const umap2dCam = { zoom: 1.0, panX: 0.0, panY: 0.0 };
 let umap3dViewer = null;
 let umap3dSyncedMode = null;
 let umap3dSyncingMode = null;
 let umapResizeObserved = false;
 let umapResizeTimer = null;
+
+function getActiveUmapPoint(points = lastUmapPoints, activeIdx = lastUmapActiveIdx) {
+  return points && points.length ? points[activeIdx] || points[0] : null;
+}
+
+function getEffectiveFocusedClasses(points = lastUmapPoints, activeIdx = lastUmapActiveIdx) {
+  if (umapFocusMode === "all") return null;
+  if (umapFocusMode === "top3") {
+    const pt = getActiveUmapPoint(points, activeIdx);
+    if (pt && Array.isArray(pt.top3ProbClasses) && pt.top3ProbClasses.length) {
+      return new Set(pt.top3ProbClasses);
+    }
+    return null;
+  }
+  return umapFocusedClasses.size > 0 ? umapFocusedClasses : null;
+}
+
+function syncUmapLegendFocusUi() {
+  if (!umapLegendEl) return;
+  const eff = getEffectiveFocusedClasses();
+  umapLegendEl.querySelectorAll(".umap-chip--filter").forEach((btn) => {
+    const cls = Number(btn.dataset.cls);
+    const isFocused = Boolean(eff && eff.has(cls));
+    const isDimmed = Boolean(eff && !eff.has(cls));
+    btn.classList.toggle("is-focused", isFocused);
+    btn.classList.toggle("is-dimmed", isDimmed);
+    btn.setAttribute("aria-pressed", String(isFocused));
+  });
+  document.querySelectorAll("#umap-scope-toggle .seg-toggle__btn").forEach((btn) => {
+    const scope = btn.dataset.umapScope;
+    const active = scope === umapFocusMode;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  const tethersBtn = document.getElementById("umap-tethers-btn");
+  if (tethersBtn) {
+    tethersBtn.classList.toggle("is-active", umapShowTethers);
+    tethersBtn.setAttribute("aria-pressed", String(umapShowTethers));
+  }
+}
+
+function applyUmapFocusToViewers() {
+  const activePt = getActiveUmapPoint();
+  const eff = getEffectiveFocusedClasses();
+  syncUmapLegendFocusUi();
+  updateUmap2dStatus();
+  if (umap3dViewer && typeof umap3dViewer.setFocusedClasses === "function") {
+    umap3dViewer.setFocusedClasses(eff, activePt ? activePt.probs : null);
+  }
+  if (umapViewMode === "2d") {
+    renderUmapPoints(lastUmapPoints, lastUmapActiveIdx);
+  }
+}
+
+function toggleUmapClassFocus(cls) {
+  if (umapFocusMode === "top3" || umapFocusMode === "all") {
+    umapFocusMode = "custom";
+    umapFocusedClasses = new Set([cls]);
+  } else {
+    if (umapFocusedClasses.has(cls)) {
+      umapFocusedClasses.delete(cls);
+      if (umapFocusedClasses.size === 0) umapFocusMode = "top3";
+    } else {
+      umapFocusedClasses.add(cls);
+      if (umapFocusedClasses.size >= 10) {
+        umapFocusedClasses.clear();
+        umapFocusMode = "all";
+      }
+    }
+  }
+  applyUmapFocusToViewers();
+}
+
+function computeAndSyncHighDSim(points, activeIdx) {
+  const st = store();
+  const activePt = getActiveUmapPoint(points, activeIdx);
+  if (!UMAP_RADAR || !st || !st.umapDenseMeta || !activePt || !activePt.embedding) {
+    lastHighDSim = null;
+  } else {
+    lastHighDSim = UMAP_RADAR.computeHighDSimilarities(activePt.embedding, st.umapDenseMeta, 6, 6);
+  }
+
+  const eff = getEffectiveFocusedClasses(points, activeIdx);
+  syncUmapLegendFocusUi();
+
+  const neighbors = lastHighDSim ? lastHighDSim.topNeighbors : [];
+  if (umap3dViewer) {
+    if (typeof umap3dViewer.setFocusedClasses === "function") {
+      umap3dViewer.setFocusedClasses(eff, activePt ? activePt.probs : null);
+    }
+    if (typeof umap3dViewer.setNeighborTethers === "function") {
+      umap3dViewer.setNeighborTethers(neighbors, umapShowTethers);
+    }
+  }
+}
 
 function initUmap3dViewer() {
   if (umap3dViewer || !UMAP3D) return umap3dViewer;
@@ -2123,6 +2301,9 @@ async function ensureUmapSpritesLoaded(mode = activeMode) {
       if (!metaRes.ok) throw new Error(`HTTP ${metaRes.status}`);
       st.umapSpritesMeta = await metaRes.json();
       st.umapSpritesImg = imgObj;
+      if (ambientEngine) {
+        ambientEngine.registerSprites(mode, st.umapSpritesMeta, st.umapSpritesImg);
+      }
       return { meta: st.umapSpritesMeta, image: st.umapSpritesImg };
     } catch (err) {
       console.error(`Failed to load UMAP sprites for ${mode}:`, err);
@@ -2211,6 +2392,9 @@ async function ensureUmapDenseSpritesLoaded(mode = activeMode) {
         st.umapDenseMeta = result.meta;
         st.umapDenseImg = result.image;
         st.umapDenseImagesCanvas = null;
+        if (ambientEngine) {
+          ambientEngine.registerSprites(mode, result.meta, result.image);
+        }
       }
       return result;
     } finally {
@@ -2322,12 +2506,14 @@ function updateUmap2dStatus() {
   if (!el) return;
   const st = store();
   const activeMeta = st.umapDenseMeta || st.umapSpritesMeta;
-  const imgCount = activeMeta ? getDenseSpriteCount(activeMeta) : 3000;
-  const perClass = activeMeta && activeMeta.per_class ? activeMeta.per_class : 300;
+  const eff = getEffectiveFocusedClasses();
+  const perClass = activeMeta && activeMeta.per_class ? activeMeta.per_class : 100;
+  const imgCount = eff ? eff.size * perClass : activeMeta ? getDenseSpriteCount(activeMeta) : 1000;
+  const focusTag = eff ? (eff.size === 3 ? "Top 3 classes · " : `${eff.size} classes · `) : "";
   const base =
     umapDisplayMode === "images"
-      ? `2D · ${imgCount.toLocaleString()} images (${perClass}/class) · Drag to pan · Scroll to zoom`
-      : `2D · ${st.atlasData ? st.atlasData.count.toLocaleString() : "10,000"} pts · Drag to pan · Scroll to zoom`;
+      ? `2D · ${focusTag}${imgCount.toLocaleString()} images · Drag to pan · Scroll to zoom`
+      : `2D · ${focusTag}${st.atlasData ? (eff ? Math.round((st.atlasData.count / 10) * eff.size) : st.atlasData.count).toLocaleString() : "10,000"} pts · Drag to pan · Scroll to zoom`;
   el.textContent = Math.abs(umap2dCam.zoom - 1) > 0.05 ? `${base} · ${umap2dCam.zoom.toFixed(1)}×` : base;
 }
 
@@ -2357,7 +2543,7 @@ async function setUmapDisplayMode(repr) {
     const st = store();
     if (!st.umapDenseMeta || !st.umapDenseImg) {
       const status2d = document.getElementById("umap-2d-status");
-      if (status2d && umapViewMode === "2d") status2d.textContent = "Loading 3,000 sample images…";
+      if (status2d && umapViewMode === "2d") status2d.textContent = "Loading 1,000 sample images…";
       const sprites = await ensureUmapDenseSpritesLoaded(activeMode);
       if (sprites && umap3dViewer) {
         umap3dViewer.setSpriteData(sprites);
@@ -2384,7 +2570,7 @@ async function setUmapViewMode(dim) {
 
   const stage2d = document.getElementById("umap-2d-stage");
   const stage3d = document.getElementById("umap-3d-stage");
-  if (stage2d) stage2d.hidden = next === "3d";
+  if (stage2d) stage2d.hidden = next !== "2d";
   if (stage3d) stage3d.hidden = next !== "3d";
 
   if (next === "3d") {
@@ -2394,6 +2580,7 @@ async function setUmapViewMode(dim) {
       requestAnimationFrame(() => viewer.resize());
     }
     await syncUmap3dDataset(activeMode);
+    computeAndSyncHighDSim(lastUmapPoints, lastUmapActiveIdx);
     if (viewer) viewer.resize();
   } else {
     if (umap3dViewer && umap3dViewer.isAutoSpinning()) {
@@ -2405,6 +2592,28 @@ async function setUmapViewMode(dim) {
   }
   window.dispatchEvent(new CustomEvent("featurescope:umapdimchange", { detail: { dim: next } }));
 }
+
+document.querySelectorAll("#umap-scope-toggle .seg-toggle__btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const scope = btn.dataset.umapScope;
+    if (!scope) return;
+    umapFocusMode = scope === "all" ? "all" : "top3";
+    umapFocusedClasses.clear();
+    applyUmapFocusToViewers();
+  });
+});
+
+document.getElementById("umap-tethers-btn")?.addEventListener("click", () => {
+  umapShowTethers = !umapShowTethers;
+  syncUmapLegendFocusUi();
+  const neighbors = lastHighDSim ? lastHighDSim.topNeighbors : [];
+  if (umap3dViewer && typeof umap3dViewer.setNeighborTethers === "function") {
+    umap3dViewer.setNeighborTethers(neighbors, umapShowTethers);
+  }
+  if (umapViewMode === "2d") {
+    renderUmapPoints(lastUmapPoints, lastUmapActiveIdx);
+  }
+});
 
 document.querySelectorAll("#umap-repr-toggle .seg-toggle__btn").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -2465,6 +2674,25 @@ document.getElementById("umap-3d-reset-btn")?.addEventListener("click", () => {
   if (viewer) viewer.resetView();
 });
 
+// Clean DOM portal helper for CSS full-viewport fullscreen (escapes ancestor backdrop-filter / transform traps)
+const fsPortalHomes = new WeakMap();
+function portalElementToBody(el) {
+  if (!el || !el.parentNode || fsPortalHomes.has(el)) return;
+  const placeholder = document.createComment(`fs-portal:${el.id || "node"}`);
+  el.parentNode.insertBefore(placeholder, el);
+  fsPortalHomes.set(el, placeholder);
+  document.body.appendChild(el);
+}
+function restoreElementFromBody(el) {
+  if (!el || !fsPortalHomes.has(el)) return;
+  const placeholder = fsPortalHomes.get(el);
+  fsPortalHomes.delete(el);
+  if (placeholder && placeholder.parentNode) {
+    placeholder.parentNode.insertBefore(el, placeholder);
+    placeholder.remove();
+  }
+}
+
 // UMAP projection full screen toggle (native Fullscreen API + CSS viewport fallback)
 const EXPAND_UMAP_ICON_HTML = `<svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg><span>Full screen</span>`;
 const COLLAPSE_UMAP_ICON_HTML = `<svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg><span>Exit</span>`;
@@ -2491,6 +2719,11 @@ if (umapBlockEl && umapFullscreenBtn) {
 
   const syncUmapFullscreenState = () => {
     const active = isUmapFullscreen();
+    if (cssFallbackUmapFullscreen) {
+      portalElementToBody(umapBlockEl);
+    } else {
+      restoreElementFromBody(umapBlockEl);
+    }
     umapBlockEl.classList.toggle("is-fullscreen", cssFallbackUmapFullscreen);
     document.body.classList.toggle("umap-fullscreen-open", active);
     umapFullscreenBtn.classList.toggle("is-active", active);
@@ -2515,6 +2748,7 @@ if (umapBlockEl && umapFullscreenBtn) {
       refreshUmapAfterResize();
       requestAnimationFrame(refreshUmapAfterResize);
     });
+    setTimeout(refreshUmapAfterResize, 90);
   };
 
   const enterUmapFullscreen = async () => {
@@ -2637,6 +2871,7 @@ function mapUmapToCanvas(x, y, width, height, atlasData) {
 function buildUmap2dBuckets(atlasData) {
   if (!atlasData) return null;
   const correct = Array.from({ length: 10 }, () => []);
+  const mistakesByClass = Array.from({ length: 10 }, () => []);
   const mistakes = [];
   const sumX = new Float64Array(10);
   const sumY = new Float64Array(10);
@@ -2654,6 +2889,7 @@ function buildUmap2dBuckets(atlasData) {
       correct[t].push(x, y);
     } else {
       mistakes.push(x, y);
+      if (t >= 0 && t < 10) mistakesByClass[t].push(x, y);
     }
   }
 
@@ -2663,7 +2899,7 @@ function buildUmap2dBuckets(atlasData) {
       centroids.push({ cls: d, x: sumX[d] / counts[d], y: sumY[d] / counts[d] });
     }
   }
-  return { correct, mistakes, centroids };
+  return { correct, mistakes, mistakesByClass, centroids };
 }
 
 let umap2dNavBound = false;
@@ -2819,22 +3055,27 @@ function drawUmap2dGrid(ctx, cssW, cssH) {
   }
 }
 
-function drawUmap2dCentroids(ctx, centroids, cssW, cssH, atlasData, mode) {
+function drawUmap2dCentroids(ctx, centroids, cssW, cssH, atlasData, mode, focusedSet = null, probs = null) {
   const isFashion = mode === "fashion";
-  ctx.font = `${isFashion ? "700 11.5px" : "700 13px"} "IBM Plex Mono", monospace`;
+  ctx.font = `${isFashion ? "700 11.5px" : "700 12.5px"} "IBM Plex Mono", monospace`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   for (let i = 0; i < centroids.length; i++) {
     const c = centroids[i];
+    if (focusedSet && !focusedSet.has(c.cls)) continue;
     const { cx: mx, cy: my } = mapUmapToCanvas(c.x, c.y, cssW, cssH, atlasData);
     if (mx < -60 || mx > cssW + 60 || my < -30 || my > cssH + 30) continue;
-    const label = getClassName(c.cls, mode);
-    ctx.fillStyle = "rgba(15, 15, 16, 0.92)";
-    ctx.strokeStyle = CLASS_COLORS[c.cls] + "bb";
-    ctx.lineWidth = 1.35;
-    if (isFashion) {
-      const bw = Math.max(34, Math.ceil(ctx.measureText(label).width) + 14);
-      const bh = 19;
+    const baseName = getClassName(c.cls, mode);
+    const prob = probs && typeof probs[c.cls] === "number" ? probs[c.cls] : null;
+    const showProb = Boolean(focusedSet && prob !== null);
+    const pctStr = showProb ? (prob * 100 >= 1 || prob === 0 ? `${Math.round(prob * 100)}%` : `${(prob * 100).toFixed(1)}%`) : "";
+    const label = showProb ? `${baseName} · ${pctStr}` : baseName;
+    ctx.fillStyle = "rgba(15, 15, 16, 0.94)";
+    ctx.strokeStyle = CLASS_COLORS[c.cls] + "dd";
+    ctx.lineWidth = 1.45;
+    if (isFashion || showProb) {
+      const bw = Math.max(38, Math.ceil(ctx.measureText(label).width) + 14);
+      const bh = 20;
       ctx.fillRect(mx - bw / 2, my - bh / 2, bw, bh);
       ctx.strokeRect(mx - bw / 2 + 0.5, my - bh / 2 + 0.5, bw - 1, bh - 1);
     } else {
@@ -2970,6 +3211,20 @@ function renderUmapPoints(points, activeIdx) {
   ensureUmapResizeObserver(wrapEl);
   bindUmap2dNavHandlers(canvas);
 
+  const stNow = store();
+  if (!stNow.umapDenseMeta && !stNow.umapDensePromise) {
+    ensureUmapDenseSpritesLoaded(activeMode).then((res) => {
+      if (res && activeMode === stNow.mode) {
+        computeAndSyncHighDSim(lastUmapPoints, lastUmapActiveIdx);
+        if (umapViewMode === "2d") {
+          renderUmapPoints(lastUmapPoints, lastUmapActiveIdx);
+        }
+      }
+    });
+  }
+  computeAndSyncHighDSim(lastUmapPoints, lastUmapActiveIdx);
+  updateUmap2dStatus();
+
   if (umapViewMode === "3d") {
     const viewer = initUmap3dViewer();
     if (viewer) {
@@ -3026,7 +3281,9 @@ function renderUmapPoints(points, activeIdx) {
     return;
   }
 
+  const effFocus = getEffectiveFocusedClasses();
   const isDefaultCam =
+    !effFocus &&
     Math.abs(umap2dCam.zoom - 1.0) < 1e-3 &&
     Math.abs(umap2dCam.panX) < 0.5 &&
     Math.abs(umap2dCam.panY) < 0.5;
@@ -3040,7 +3297,7 @@ function renderUmapPoints(points, activeIdx) {
       ctx.fillStyle = "#85858b";
       ctx.font = '12px "IBM Plex Mono", monospace';
       ctx.textAlign = "center";
-      ctx.fillText("Loading 3,000 sample images…", cssW / 2, cssH / 2);
+      ctx.fillText("Loading 1,000 sample images…", cssW / 2, cssH / 2);
     } else if (isDefaultCam) {
       if (
         !st.umapDenseImagesCanvas ||
@@ -3065,7 +3322,9 @@ function renderUmapPoints(points, activeIdx) {
           ? Math.max(8, Math.min(34, 6 + Math.sqrt(umap2dCam.zoom) * 5))
           : Math.max(12, Math.min(34, 10 + Math.sqrt(umap2dCam.zoom) * 6));
       const half = sz * 0.5;
+      const activePt2d = getActiveUmapPoint(points, activeIdx);
       iterateUmapSpriteMeta(denseMeta, (x2, y2, col, row, t, p) => {
+        if (effFocus && !effFocus.has(t)) return;
         const { cx, cy } = mapUmapToCanvas(x2, y2, cssW, cssH, atlasData);
         if (cx < -sz || cx > cssW + sz || cy < -sz || cy > cssH + sz) return;
         const dx = cx - half;
@@ -3089,7 +3348,16 @@ function renderUmapPoints(points, activeIdx) {
         ctx.strokeRect(dx + 0.5, dy + 0.5, sz - 1, sz - 1);
       });
       if (st.umap2dBuckets) {
-        drawUmap2dCentroids(ctx, st.umap2dBuckets.centroids, cssW, cssH, atlasData, activeMode);
+        drawUmap2dCentroids(
+          ctx,
+          st.umap2dBuckets.centroids,
+          cssW,
+          cssH,
+          atlasData,
+          activeMode,
+          effFocus,
+          activePt2d ? activePt2d.probs : null
+        );
       }
     }
   } else if (isDefaultCam && st.umapStaticCanvas) {
@@ -3102,9 +3370,11 @@ function renderUmapPoints(points, activeIdx) {
     const buckets = st.umap2dBuckets || (st.umap2dBuckets = buildUmap2dBuckets(atlasData));
     const dotSize = Math.max(1.8, Math.min(4.0, 1.6 + Math.sqrt(umap2dCam.zoom) * 0.55));
     const halfDot = dotSize * 0.5;
+    const activePt2dDots = getActiveUmapPoint(points, activeIdx);
     for (let d = 0; d < 10; d++) {
+      if (effFocus && !effFocus.has(d)) continue;
       const arr = buckets.correct[d];
-      ctx.fillStyle = CLASS_COLORS[d] + "66";
+      ctx.fillStyle = CLASS_COLORS[d] + "77";
       for (let i = 0; i < arr.length; i += 2) {
         const { cx, cy } = mapUmapToCanvas(arr[i], arr[i + 1], cssW, cssH, atlasData);
         if (cx < -4 || cx > cssW + 4 || cy < -4 || cy > cssH + 4) continue;
@@ -3112,16 +3382,39 @@ function renderUmapPoints(points, activeIdx) {
       }
     }
     ctx.fillStyle = "#e5484d";
-    const mis = buckets.mistakes;
     const misR = Math.max(1.9, Math.min(3.6, 1.7 + Math.sqrt(umap2dCam.zoom) * 0.4));
-    for (let i = 0; i < mis.length; i += 2) {
-      const { cx, cy } = mapUmapToCanvas(mis[i], mis[i + 1], cssW, cssH, atlasData);
-      if (cx < -6 || cx > cssW + 6 || cy < -6 || cy > cssH + 6) continue;
-      ctx.beginPath();
-      ctx.arc(cx, cy, misR, 0, Math.PI * 2);
-      ctx.fill();
+    if (effFocus && buckets.mistakesByClass) {
+      for (let d = 0; d < 10; d++) {
+        if (!effFocus.has(d)) continue;
+        const mis = buckets.mistakesByClass[d];
+        for (let i = 0; i < mis.length; i += 2) {
+          const { cx, cy } = mapUmapToCanvas(mis[i], mis[i + 1], cssW, cssH, atlasData);
+          if (cx < -6 || cx > cssW + 6 || cy < -6 || cy > cssH + 6) continue;
+          ctx.beginPath();
+          ctx.arc(cx, cy, misR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    } else {
+      const mis = buckets.mistakes;
+      for (let i = 0; i < mis.length; i += 2) {
+        const { cx, cy } = mapUmapToCanvas(mis[i], mis[i + 1], cssW, cssH, atlasData);
+        if (cx < -6 || cx > cssW + 6 || cy < -6 || cy > cssH + 6) continue;
+        ctx.beginPath();
+        ctx.arc(cx, cy, misR, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
-    drawUmap2dCentroids(ctx, buckets.centroids, cssW, cssH, atlasData, activeMode);
+    drawUmap2dCentroids(
+      ctx,
+      buckets.centroids,
+      cssW,
+      cssH,
+      atlasData,
+      activeMode,
+      effFocus,
+      activePt2dDots ? activePt2dDots.probs : null
+    );
   }
 
   if (!points || points.length === 0) return;
@@ -3132,6 +3425,43 @@ function renderUmapPoints(points, activeIdx) {
   }));
 
   ctx.save();
+
+  // True High-D Nearest Neighbor Tethers in 2D UMAP (only to visible classes)
+  const activeMapped2d = mapped[activeIdx] || mapped[0];
+  if (umapShowTethers && activeMapped2d && lastHighDSim && lastHighDSim.topNeighbors.length) {
+    const nbs = lastHighDSim.topNeighbors;
+    let rank = 0;
+    for (let i = 0; i < nbs.length; i++) {
+      const nb = nbs[i];
+      if (effFocus && !effFocus.has(nb.t)) continue;
+      if (typeof nb.x2 !== "number" || typeof nb.y2 !== "number") continue;
+      rank++;
+      const np = mapUmapToCanvas(nb.x2, nb.y2, cssW, cssH, atlasData);
+      const col = CLASS_COLORS[nb.t] || "#47a8ff";
+      ctx.beginPath();
+      ctx.moveTo(activeMapped2d.cx, activeMapped2d.cy);
+      ctx.lineTo(np.cx, np.cy);
+      ctx.strokeStyle = rank === 1 ? "#47a8ff" : col + "bb";
+      ctx.lineWidth = rank === 1 ? 2.0 : 1.25;
+      ctx.setLineDash(rank === 1 ? [] : [4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.beginPath();
+      ctx.arc(np.cx, np.cy, rank === 1 ? 6.5 : 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(15, 15, 16, 0.85)";
+      ctx.fill();
+      ctx.strokeStyle = rank === 1 ? "#47a8ff" : col;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      ctx.font = '700 8.5px "IBM Plex Mono", monospace';
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(rank), np.cx, np.cy + 0.5);
+    }
+  }
 
   if (mapped.length > 1) {
     ctx.beginPath();
@@ -3432,9 +3762,11 @@ function renderConfusionMatrixAndMistakes(filterActual, filterPred) {
     filterActual !== null
       ? `0 mistakes for ${c.hardLegend} on ${getClassName(filterActual)} → ${getClassName(filterPred)}`
       : null;
+  const isTour = Boolean(window.FeatureScopeTour && window.FeatureScopeTour.isActive());
+  const hardSlice = isTour ? hardFiltered.slice(0, 24) : hardFiltered;
   renderMistakeCards(
     document.getElementById("hard-mistake-grid"),
-    hardFiltered,
+    hardSlice,
     "Base",
     mistakePngs,
     hardEmptyMsg
@@ -3466,9 +3798,10 @@ function renderConfusionMatrixAndMistakes(filterActual, filterPred) {
       filterActual !== null
         ? `0 mistakes for ${c.baseLegend} on ${getClassName(filterActual)} → ${getClassName(filterPred)}`
         : null;
+    const baseSlice = isTour ? baseFiltered.slice(0, 24) : baseFiltered;
     renderMistakeCards(
       document.getElementById("base-mistake-grid"),
-      baseFiltered,
+      baseSlice,
       activeMode === "fashion" ? "Casc" : "Hard",
       mistakePngs,
       baseEmptyMsg
@@ -3520,14 +3853,30 @@ function syncHeroMetricsForMode() {
   const st = store();
   const atlas = st.atlasData;
 
-  document.getElementById("hero-title").textContent = c.hero.title;
-  document.getElementById("hero-sub").innerHTML = c.hero.subHtml;
-  document.getElementById("hero-metric-acc-label").textContent = c.hero.accLabel;
-  document.getElementById("hero-metric-acc-meta").textContent = c.hero.accMeta;
-  document.getElementById("hero-metric-extra-label").textContent = c.hero.extraLabel;
+  const heroTitleEl = document.getElementById("hero-title");
+  const heroSubEl = document.getElementById("hero-sub");
+  if (heroTitleEl) heroTitleEl.textContent = c.hero.title;
+  if (heroSubEl) heroSubEl.innerHTML = c.hero.subHtml;
+
+  const accLabelEl = document.getElementById("hero-metric-acc-label");
+  const accMetaEl = document.getElementById("hero-metric-acc-meta");
+  const extraLabelEl = document.getElementById("hero-metric-extra-label");
   const extraValEl = document.getElementById("hero-metric-extra-val");
   const extraMetaEl = document.getElementById("hero-metric-extra-meta");
-  document.getElementById("hero-metric-atlas-meta").textContent = c.hero.atlasMeta;
+  const atlasMetaEl = document.getElementById("hero-metric-atlas-meta");
+  if (accLabelEl) accLabelEl.textContent = c.hero.accLabel;
+  if (accMetaEl) accMetaEl.textContent = c.hero.accMeta;
+  if (extraLabelEl) extraLabelEl.textContent = c.hero.extraLabel;
+  if (atlasMetaEl) atlasMetaEl.textContent = c.hero.atlasMeta;
+
+  const compactTaglineEl = document.getElementById("hero-compact-tagline");
+  const compactDeltaEl = document.getElementById("hero-compact-delta");
+  if (compactTaglineEl) {
+    compactTaglineEl.textContent =
+      activeMode === "fashion"
+        ? "Sketch or pick a garment — compare two AIs and inspect every layer live."
+        : "Draw a digit or number — compare two AIs and inspect every layer live.";
+  }
 
   if (activeMode === "fashion") {
     const focusDefs = [
@@ -3572,40 +3921,101 @@ function syncHeroMetricsForMode() {
 
     const combShift = combHard - combBase;
     const combSign = combShift >= 0 ? "+" : "";
-    extraValEl.innerHTML = `${combBase.toFixed(1)}% → ${combHard.toFixed(1)}% <span class="metric-card__delta">${combSign}${combShift.toFixed(1)}%</span>`;
-    extraMetaEl.innerHTML = `<span class="metric-shift-list">${rows
-      .map((r) => {
-        const diff = r.hard - r.base;
-        const sign = diff >= 0 ? "+" : "";
-        return `<span class="metric-shift-row"><span class="metric-shift-name">${r.label}</span><span class="metric-shift-pair">${r.base.toFixed(1)}% → ${r.hard.toFixed(1)}%</span><span class="metric-shift-delta">${sign}${diff.toFixed(1)}%</span></span>`;
-      })
-      .join("")}</span>`;
-  } else {
-    if (c.hero.extraDelta) {
-      extraValEl.innerHTML = `${c.hero.extraVal} <span class="metric-card__delta">${c.hero.extraDelta}</span>`;
-    } else {
-      extraValEl.textContent = c.hero.extraVal;
+    if (extraValEl) {
+      extraValEl.innerHTML = `${combBase.toFixed(1)}% → ${combHard.toFixed(1)}% <span class="metric-card__delta">${combSign}${combShift.toFixed(1)}%</span>`;
     }
-    extraMetaEl.textContent = c.hero.extraMeta;
+    if (compactDeltaEl) {
+      compactDeltaEl.innerHTML = `Cascade: ${combBase.toFixed(1)}% → ${combHard.toFixed(1)}% <strong>${combSign}${combShift.toFixed(1)}%</strong>`;
+    }
+    if (extraMetaEl) {
+      extraMetaEl.innerHTML = `<span class="metric-shift-list">${rows
+        .map((r) => {
+          const diff = r.hard - r.base;
+          const sign = diff >= 0 ? "+" : "";
+          return `<span class="metric-shift-row"><span class="metric-shift-name">${r.label}</span><span class="metric-shift-pair">${r.base.toFixed(1)}% → ${r.hard.toFixed(1)}%</span><span class="metric-shift-delta">${sign}${diff.toFixed(1)}%</span></span>`;
+        })
+        .join("")}</span>`;
+    }
+  } else {
+    if (extraValEl) {
+      if (c.hero.extraDelta) {
+        extraValEl.innerHTML = `${c.hero.extraVal} <span class="metric-card__delta">${c.hero.extraDelta}</span>`;
+      } else {
+        extraValEl.textContent = c.hero.extraVal;
+      }
+    }
+    if (compactDeltaEl) {
+      compactDeltaEl.innerHTML = `Freehand: ${c.hero.extraVal} <strong>${c.hero.extraDelta || ""}</strong>`;
+    }
+    if (extraMetaEl) extraMetaEl.textContent = c.hero.extraMeta;
   }
 
-  if (atlas && typeof atlas.test_acc === "number") {
-    const baseAcc =
-      atlas.baseline && typeof atlas.baseline.test_acc === "number"
-        ? atlas.baseline.test_acc.toFixed(2)
-        : activeMode === "fashion"
-          ? "84.32"
-          : "98.81";
-    document.getElementById("hero-mnist-acc").textContent =
-      `${baseAcc}% / ${atlas.test_acc.toFixed(2)}%`;
-  } else {
-    document.getElementById("hero-mnist-acc").textContent = c.defaultAccText;
+  const mnistAccEl = document.getElementById("hero-mnist-acc");
+  if (mnistAccEl) {
+    if (atlas && typeof atlas.test_acc === "number") {
+      const baseAcc =
+        atlas.baseline && typeof atlas.baseline.test_acc === "number"
+          ? atlas.baseline.test_acc.toFixed(2)
+          : activeMode === "fashion"
+            ? "84.32"
+            : "98.81";
+      mnistAccEl.textContent = `${baseAcc}% / ${atlas.test_acc.toFixed(2)}%`;
+    } else {
+      mnistAccEl.textContent = c.defaultAccText;
+    }
   }
 }
+
+const COMPLEXITY_STORAGE_KEY = "featurescope_ui_complexity";
+let uiComplexity = (() => {
+  try {
+    return localStorage.getItem(COMPLEXITY_STORAGE_KEY) === "technical" ? "technical" : "beginner";
+  } catch (_) {
+    return "beginner";
+  }
+})();
+
+function applyComplexityBodyClass() {
+  document.body.classList.toggle("is-beginner-mode", uiComplexity === "beginner");
+  document.querySelectorAll(".complexity-toggle [data-complexity]").forEach((btn) => {
+    const active = btn.dataset.complexity === uiComplexity;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+}
+
+function setUiComplexity(level) {
+  const next = level === "technical" ? "technical" : "beginner";
+  if (uiComplexity === next) {
+    applyComplexityBodyClass();
+    return;
+  }
+  uiComplexity = next;
+  try {
+    localStorage.setItem(COMPLEXITY_STORAGE_KEY, next);
+  } catch (_) {
+    // ignore
+  }
+  applyComplexityBodyClass();
+  syncStaticModeCopy();
+  if (lastBatchResult) {
+    updateActiveItemViews(lastBatchResult, false);
+  }
+  window.dispatchEvent(new CustomEvent("featurescope:complexitychange", { detail: { complexity: next } }));
+}
+
+document.querySelectorAll(".complexity-toggle [data-complexity]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const level = btn.dataset.complexity;
+    if (level) setUiComplexity(level);
+  });
+});
 
 function syncStaticModeCopy() {
   const c = cfg();
   const isFashion = activeMode === "fashion";
+  const isBeginner = uiComplexity === "beginner";
+  applyComplexityBodyClass();
 
   // Sync both topbar and studio mode switchers
   document.querySelectorAll(".mode-switch__btn").forEach((btn) => {
@@ -3623,36 +4033,64 @@ function syncStaticModeCopy() {
   syncHeroMetricsForMode();
 
   // Lab copy & presets
-  document.getElementById("lab-section-desc").innerHTML = c.lab.descHtml;
-  document.getElementById("lab-section-meta").textContent = c.lab.meta;
-  document.getElementById("canvas-panel-title").textContent = c.lab.canvasTitle;
+  const labDescEl = document.getElementById("lab-section-desc");
+  if (labDescEl) labDescEl.innerHTML = c.lab.descHtml;
+  const labMetaEl = document.getElementById("lab-section-meta");
+  if (labMetaEl) labMetaEl.textContent = c.lab.meta;
+
+  document.getElementById("canvas-panel-title").textContent = isBeginner
+    ? isFashion
+      ? "Sketch a garment"
+      : "Draw a digit"
+    : c.lab.canvasTitle;
   document.getElementById("canvas-hint").textContent = c.lab.canvasHint;
-  document.getElementById("presets-label").textContent = c.lab.presetsLabel;
+  document.getElementById("presets-label").textContent = isBeginner ? "Samples & presets" : c.lab.presetsLabel;
   document.getElementById("presets-digits").hidden = isFashion;
   document.getElementById("presets-fashion").hidden = !isFashion;
 
   // Duel labels
-  document.getElementById("decoded-base-lbl").textContent = c.lab.decodedBaseLbl;
-  document.getElementById("decoded-hard-lbl").textContent = c.lab.decodedHardLbl;
-  document.getElementById("base-model-name").textContent = c.baseModelName;
-  document.getElementById("hard-model-name").textContent = c.hardModelName;
+  const duelTitleEl = document.getElementById("duel-title");
+  if (duelTitleEl) duelTitleEl.textContent = isBeginner ? "Live AI verdict" : "Model duel";
+  document.getElementById("decoded-base-lbl").textContent = isBeginner ? "Simple AI guess" : c.lab.decodedBaseLbl;
+  document.getElementById("decoded-hard-lbl").textContent = isBeginner ? "Hardened AI guess" : c.lab.decodedHardLbl;
+  document.getElementById("base-model-name").textContent = isBeginner
+    ? isFashion
+      ? "Simple AI (TinyVGG)"
+      : "Simple AI"
+    : c.baseModelName;
+  document.getElementById("hard-model-name").textContent = isBeginner
+    ? isFashion
+      ? "Smart Cascade AI"
+      : "Hardened AI"
+    : c.hardModelName;
   document.getElementById("prob-title").textContent = c.lab.probTitle;
-  document.getElementById("prob-legend-base").textContent = c.baseLegend;
-  document.getElementById("prob-legend-hard").textContent = c.hardLegend;
+  document.getElementById("prob-legend-base").textContent = isBeginner ? "Simple AI" : c.baseLegend;
+  document.getElementById("prob-legend-hard").textContent = isBeginner ? "Hardened AI" : c.hardLegend;
 
   // X-ray panel labels & Fashion specialist toggle + explainers
-  document.getElementById("xray-panel-sub").innerHTML = c.lab.xraySub;
+  const xrayPanelTitleEl = document.getElementById("xray-panel-title");
+  if (xrayPanelTitleEl) {
+    xrayPanelTitleEl.textContent = isBeginner ? "Inside the AI brain" : "Neural network X-ray & UMAP atlas";
+  }
+  document.getElementById("xray-panel-sub").innerHTML = isBeginner
+    ? "Watch your drawing break down into edges, shapes, parts, and neurons in real time."
+    : c.lab.xraySub;
   if (fashionStageControlsEl) fashionStageControlsEl.hidden = !isFashion;
   const cascadeExplainerEl = document.getElementById("fashion-cascade-explainer");
   if (cascadeExplainerEl) cascadeExplainerEl.hidden = !isFashion;
   const specNoteEl = document.getElementById("xray-specialist-note");
   if (specNoteEl) specNoteEl.hidden = !(isFashion && fashionStage === "specialist");
 
-  document.getElementById("decomp-c1-title").textContent = c.lab.decomp[0][0];
+  const c0Title = document.getElementById("decomp-c0-title");
+  const c4Title = document.getElementById("decomp-c4-title");
+  if (c0Title) c0Title.textContent = isBeginner ? "Input" : "Input (784)";
+  if (c4Title) c4Title.textContent = isBeginner ? "4. Key spot" : "Occlusion";
+
+  document.getElementById("decomp-c1-title").textContent = isBeginner ? "1. Edges" : c.lab.decomp[0][0];
   document.getElementById("decomp-c1-sub").textContent = c.lab.decomp[0][1];
-  document.getElementById("decomp-c2-title").textContent = c.lab.decomp[1][0];
+  document.getElementById("decomp-c2-title").textContent = isBeginner ? "2. Shapes" : c.lab.decomp[1][0];
   document.getElementById("decomp-c2-sub").textContent = c.lab.decomp[1][1];
-  document.getElementById("decomp-c3-title").textContent = c.lab.decomp[2][0];
+  document.getElementById("decomp-c3-title").textContent = isBeginner ? "3. Parts" : c.lab.decomp[2][0];
   document.getElementById("decomp-c3-sub").textContent = c.lab.decomp[2][1];
 
   document.getElementById("conv1-grid-title").textContent = c.lab.convGrids[0][0];
@@ -3662,11 +4100,17 @@ function syncStaticModeCopy() {
   document.getElementById("conv3-grid-title").textContent = c.lab.convGrids[2][0];
   document.getElementById("conv3-grid-meta").textContent = c.lab.convGrids[2][1];
 
-  document.getElementById("umap-title").textContent = c.lab.umapTitle;
-  document.getElementById("atlas-section-title").textContent = c.lab.atlasTitle;
-  document.getElementById("atlas-section-desc").innerHTML = c.lab.atlasDescHtml;
-  document.getElementById("base-atlas-title").textContent = c.lab.baseAtlasTitle;
-  document.getElementById("hard-atlas-title").textContent = c.lab.hardAtlasTitle;
+  document.getElementById("umap-title").textContent = isBeginner
+    ? "AI Memory Map (10,000 items)"
+    : c.lab.umapTitle;
+  document.getElementById("atlas-section-title").textContent = isBeginner
+    ? "AI Hall of Mistakes"
+    : c.lab.atlasTitle;
+  document.getElementById("atlas-section-desc").innerHTML = isBeginner
+    ? "See real test examples that tricked each AI. Click any item to load it onto your canvas."
+    : c.lab.atlasDescHtml;
+  document.getElementById("base-atlas-title").textContent = isBeginner ? "Simple AI mistakes" : c.lab.baseAtlasTitle;
+  document.getElementById("hard-atlas-title").textContent = isBeginner ? "Hardened AI mistakes" : c.lab.hardAtlasTitle;
 
   refreshProbRowLabels();
   buildUmapLegend();
@@ -3736,6 +4180,13 @@ async function switchMode(nextMode) {
     await ensureModeLoaded(nextMode);
   }
   if (activeMode !== nextMode) return;
+  if (ambientEngine) {
+    ambientEngine.setMode(nextMode);
+  }
+  if (umapFocusMode === "custom") {
+    umapFocusMode = "top3";
+    umapFocusedClasses.clear();
+  }
   if (umapDisplayMode === "images") {
     const sprites = await ensureUmapDenseSpritesLoaded(nextMode);
     if (activeMode === nextMode && sprites && umap3dViewer) {
@@ -4050,11 +4501,22 @@ const distortSliders = [
   ["distort-noise", "distort-noise-val", (v) => Number(v).toFixed(2)],
 ];
 
+function syncDistortActiveDot() {
+  const dot = document.getElementById("distort-active-dot");
+  if (!dot) return;
+  const anyActive = distortSliders.some(([id]) => {
+    const el = document.getElementById(id);
+    return el && Math.abs(Number(el.value)) > 1e-4;
+  });
+  dot.hidden = !anyActive;
+}
+
 distortSliders.forEach(([id, valId, fmt]) => {
   const el = document.getElementById(id);
   const valEl = document.getElementById(valId);
   el.addEventListener("input", () => {
     valEl.textContent = fmt(el.value);
+    syncDistortActiveDot();
     scheduleInference(false);
   });
   el.addEventListener("change", () => scheduleInference(true));
@@ -4066,6 +4528,7 @@ document.getElementById("reset-distort-btn").addEventListener("click", () => {
     el.value = "0";
     document.getElementById(valId).textContent = fmt("0");
   });
+  syncDistortActiveDot();
   scheduleInference(true);
 });
 
@@ -4785,6 +5248,11 @@ if (nnGraphWrap && nnFullscreenBtn && nnGraph) {
 
   const syncNnFullscreenState = () => {
     const active = isNnFullscreen();
+    if (cssFallbackFullscreen) {
+      portalElementToBody(nnGraphWrap);
+    } else {
+      restoreElementFromBody(nnGraphWrap);
+    }
     nnGraphWrap.classList.toggle("is-fullscreen", cssFallbackFullscreen);
     document.body.classList.toggle("nn-fullscreen-open", active);
     nnFullscreenBtn.innerHTML = active ? COLLAPSE_NN_ICON_HTML : EXPAND_NN_ICON_HTML;
@@ -4793,15 +5261,24 @@ if (nnGraphWrap && nnFullscreenBtn && nnGraph) {
       active ? "Exit full screen neural network view" : "Open full screen neural network view"
     );
     nnGraph.setExpanded(active);
-    if (currentNeuronSelection) {
-      requestAnimationFrame(() => syncNeuronRail(currentNeuronSelection, { forceRebuild: true }));
-    }
+    const redrawNn = () => {
+      nnGraph.draw();
+      if (currentNeuronSelection) {
+        syncNeuronRail(currentNeuronSelection, { forceRebuild: true });
+      }
+    };
+    requestAnimationFrame(() => {
+      redrawNn();
+      requestAnimationFrame(redrawNn);
+    });
+    setTimeout(redrawNn, 90);
 
     if (lenisInstance) {
       if (active) {
         lenisInstance.stop();
       } else if (!document.body.classList.contains("intro-active") && !isUmapFullscreenFn()) {
         lenisInstance.start();
+        lenisInstance.resize();
       }
     }
   };
@@ -6481,8 +6958,173 @@ window.addEventListener("keydown", (e) => {
 });
 
 // ---------------------------------------------------------------------------
-// 9. Boot
+// 9. Cockpit Workbench Tabs, Collapsible Hero & Boot
 // ---------------------------------------------------------------------------
+let activeLeftTab = "samples";
+let activeStudioTab = "xray";
+let distortDemoRafId = null;
+
+function setLeftDrawerTab(tabName) {
+  const valid = tabName === "distort" || tabName === "probs" ? tabName : "samples";
+  activeLeftTab = valid;
+  document.querySelectorAll("#left-drawer-tabs [data-left-tab]").forEach((btn) => {
+    const active = btn.dataset.leftTab === valid;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  const panes = {
+    samples: document.getElementById("left-pane-samples"),
+    distort: document.getElementById("left-pane-distort"),
+    probs: document.getElementById("left-pane-probs"),
+  };
+  Object.entries(panes).forEach(([key, el]) => {
+    if (el) el.hidden = key !== valid;
+  });
+}
+
+function setStudioTab(tabName) {
+  const valid = ["xray", "umap", "maps", "atlas"].includes(tabName) ? tabName : "xray";
+  activeStudioTab = valid;
+  document.querySelectorAll("#studio-view-tabs [data-studio-tab]").forEach((btn) => {
+    const active = btn.dataset.studioTab === valid;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  const panes = {
+    xray: document.getElementById("studio-pane-xray"),
+    umap: document.getElementById("studio-pane-umap"),
+    maps: document.getElementById("studio-pane-maps"),
+    atlas: document.getElementById("studio-pane-atlas"),
+  };
+  Object.entries(panes).forEach(([key, el]) => {
+    if (el) el.hidden = key !== valid;
+  });
+  document.querySelectorAll("#mobile-workbench-nav [data-wb-jump]").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.wbJump === valid);
+  });
+
+  if (valid === "xray") {
+    requestAnimationFrame(() => {
+      if (nnGraph) nnGraph.draw();
+    });
+  } else if (valid === "umap") {
+    requestAnimationFrame(() => {
+      renderUmapPoints(lastUmapPoints, lastUmapActiveIdx);
+      if (umap3dViewer) umap3dViewer.resize();
+    });
+  } else if (valid === "atlas") {
+    renderConfusionMatrixAndMistakes(activeCmFilter.actual, activeCmFilter.pred);
+  }
+  if (lenisInstance && typeof lenisInstance.resize === "function") {
+    requestAnimationFrame(() => lenisInstance.resize());
+  }
+}
+
+document.querySelectorAll("#left-drawer-tabs [data-left-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (btn.dataset.leftTab) setLeftDrawerTab(btn.dataset.leftTab);
+  });
+});
+
+document.querySelectorAll("#studio-view-tabs [data-studio-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (btn.dataset.studioTab) setStudioTab(btn.dataset.studioTab);
+  });
+});
+
+document.querySelectorAll("#mobile-workbench-nav [data-wb-jump]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const target = btn.dataset.wbJump;
+    if (!target) return;
+    if (target === "draw") {
+      document.querySelectorAll("#mobile-workbench-nav [data-wb-jump]").forEach((b) => {
+        b.classList.toggle("is-active", b === btn);
+      });
+      if (lenisInstance) lenisInstance.scrollTo("#panel-canvas", { offset: -64 });
+      else document.getElementById("panel-canvas")?.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+    setStudioTab(target);
+    if (lenisInstance) lenisInstance.scrollTo("#xray-panel", { offset: -64 });
+    else document.getElementById("xray-panel")?.scrollIntoView({ behavior: "smooth" });
+  });
+});
+
+const heroDetailsToggleEl = document.getElementById("hero-details-toggle");
+const heroDetailsEl = document.getElementById("hero-details");
+if (heroDetailsToggleEl && heroDetailsEl) {
+  heroDetailsToggleEl.addEventListener("click", () => {
+    const nextOpen = heroDetailsEl.hidden;
+    heroDetailsEl.hidden = !nextOpen;
+    heroDetailsToggleEl.setAttribute("aria-expanded", String(nextOpen));
+    if (lenisInstance && typeof lenisInstance.resize === "function") {
+      requestAnimationFrame(() => lenisInstance.resize());
+    }
+  });
+}
+
+// Clickable 5-stage decomposition cards in Full Studio
+document.querySelectorAll("#decomp-strip .decomp-card").forEach((card) => {
+  card.addEventListener("click", () => {
+    if (window.FeatureScopeTour && window.FeatureScopeTour.isActive()) return;
+    const stageIdx = Number(card.dataset.decompStage || 0);
+    document.querySelectorAll("#decomp-strip .decomp-card").forEach((cEl) => {
+      cEl.classList.toggle("is-selected", cEl === card);
+    });
+    if (stageIdx >= 1 && stageIdx <= 3 && activeStudioTab !== "maps") {
+      setStudioTab("xray");
+      if (nnGraph) {
+        const trace = computeActiveNeuronTrace();
+        const match = trace && trace.find((t) => t.layerIdx === stageIdx);
+        nnGraph.selectNeuron(stageIdx, match ? match.realIdx : 0, { notify: false });
+      }
+    }
+  });
+});
+
+function animateDistortionDemo() {
+  if (distortDemoRafId) {
+    cancelAnimationFrame(distortDemoRafId);
+    distortDemoRafId = null;
+  }
+  if (activeMode === "fashion") {
+    sampleRealFashionItem();
+    return;
+  }
+  drawPreset("tilted7");
+  const rotEl = document.getElementById("distort-rot");
+  const rotValEl = document.getElementById("distort-rot-val");
+  const sxEl = document.getElementById("distort-sx");
+  const sxValEl = document.getElementById("distort-sx-val");
+  if (!rotEl || !rotValEl) return;
+  const start = performance.now();
+  const duration = 1150;
+  const fromDeg = 0;
+  const toDeg = -34;
+  const fromSx = 0;
+  const toSx = 4;
+  const tick = (now) => {
+    const t = Math.min(1, (now - start) / duration);
+    const eased = 1 - Math.pow(1 - t, 3);
+    const deg = Math.round(fromDeg + (toDeg - fromDeg) * eased);
+    const sx = Math.round(fromSx + (toSx - fromSx) * eased);
+    rotEl.value = String(deg);
+    rotValEl.textContent = `${deg}°`;
+    if (sxEl && sxValEl) {
+      sxEl.value = String(sx);
+      sxValEl.textContent = `${sx}px`;
+    }
+    syncDistortActiveDot();
+    scheduleInference(t >= 1);
+    if (t < 1) {
+      distortDemoRafId = requestAnimationFrame(tick);
+    } else {
+      distortDemoRafId = null;
+    }
+  };
+  distortDemoRafId = requestAnimationFrame(tick);
+}
+
 syncStaticModeCopy();
 if (nnGraph) nnGraph.setArchitecture(getActiveArchConfig());
 clearAll();
@@ -6514,6 +7156,16 @@ const studioApi = {
   setFashionStage,
   setUmapViewMode,
   setUmapDisplayMode,
+  setUmapAutoSpin: (enabled) => {
+    if (umap3dViewer && typeof umap3dViewer.setAutoSpin === "function") {
+      umap3dViewer.setAutoSpin(Boolean(enabled));
+    }
+  },
+  animateDistortionDemo,
+  setStudioTab,
+  setLeftDrawerTab,
+  setUiComplexity,
+  getUiComplexity: () => uiComplexity,
   resetUmap2dView,
   clearAll,
   renderUmap: () => renderUmapPoints(lastUmapPoints, lastUmapActiveIdx),
@@ -6553,7 +7205,14 @@ const studioApi = {
       if (lenisInstance) lenisInstance.resize();
     });
   },
+  setAmbientContext: (ctxName) => {
+    if (ambientEngine) ambientEngine.setSceneContext(ctxName);
+  },
+  triggerAmbientSting: (fromStep, toStep) => {
+    if (ambientEngine) ambientEngine.triggerPhaseSting(fromStep, toStep);
+  },
   revealFullStudio: () => {
+    if (ambientEngine) ambientEngine.setSceneContext("studio");
     playHeroReveal();
     requestAnimationFrame(() => {
       renderUmapPoints(lastUmapPoints, lastUmapActiveIdx);
@@ -6561,6 +7220,58 @@ const studioApi = {
     });
   },
 };
+
+// Initialize Living Ambient Specimen Background + "Pick Up & Drop" Physics Engine
+if (window.FeatureScopeAmbient) {
+  const bgCanvas = document.getElementById("ambient-bg-canvas");
+  const pickupCanvas = document.getElementById("ambient-pickup-canvas");
+  ambientEngine = window.FeatureScopeAmbient.createAmbientEngine({
+    bgCanvas,
+    pickupCanvas,
+    classColors: CLASS_COLORS,
+    getClassName,
+    onDropToCanvas: async (mode, item, img, meta) => {
+      await drawSpriteSampleToCanvas(mode, item, img, meta);
+    },
+  });
+
+  if (ambientEngine) {
+    ambientEngine.setMode(activeMode);
+    const motionBtn = document.getElementById("ambient-motion-btn");
+    const AMBIENT_KEY = "featurescope_ambient_paused";
+    const syncMotionBtn = () => {
+      if (!motionBtn || !ambientEngine) return;
+      const isPaused = ambientEngine.isPaused();
+      motionBtn.textContent = isPaused ? "Bg: Still" : "Bg: Live";
+      motionBtn.setAttribute("aria-pressed", String(!isPaused));
+    };
+    try {
+      if (localStorage.getItem(AMBIENT_KEY) === "1") {
+        ambientEngine.setPaused(true);
+      }
+    } catch (_) {}
+    syncMotionBtn();
+    motionBtn?.addEventListener("click", () => {
+      if (!ambientEngine) return;
+      const nextPaused = !ambientEngine.isPaused();
+      ambientEngine.setPaused(nextPaused);
+      try {
+        localStorage.setItem(AMBIENT_KEY, nextPaused ? "1" : "0");
+      } catch (_) {}
+      syncMotionBtn();
+    });
+
+    // Lightweight prefetch so floating Digits + Fashion specimens appear immediately
+    Promise.all([
+      ensureUmapSpritesLoaded("digits"),
+      ensureUmapSpritesLoaded("fashion"),
+    ]).then(([digRes, fashRes]) => {
+      if (!ambientEngine) return;
+      if (digRes) ambientEngine.registerSprites("digits", digRes.meta, digRes.image);
+      if (fashRes) ambientEngine.registerSprites("fashion", fashRes.meta, fashRes.image);
+    });
+  }
+}
 
 if (window.FeatureScopeTour) {
   window.FeatureScopeTour.init(studioApi);

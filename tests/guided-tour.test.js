@@ -12,10 +12,24 @@ class FakeElement {
     this.hidden = false;
     this.listeners = {};
     this.parentNode = null;
+    this.style = {};
     this.classList = {
       values: new Set(),
       add: (...names) => names.forEach((name) => this.classList.values.add(name)),
       remove: (...names) => names.forEach((name) => this.classList.values.delete(name)),
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (this.classList.values.has(name)) {
+            this.classList.values.delete(name);
+            return false;
+          }
+          this.classList.values.add(name);
+          return true;
+        }
+        if (force) this.classList.values.add(name);
+        else this.classList.values.delete(name);
+        return Boolean(force);
+      },
       contains: (name) => this.classList.values.has(name),
     };
   }
@@ -58,6 +72,9 @@ class FakeElement {
   }
 
   setAttribute() {}
+  querySelector() {
+    return null;
+  }
   querySelectorAll() {
     return [];
   }
@@ -73,13 +90,33 @@ function createTourHarness() {
     return elements.get(id);
   };
   const home = new FakeElement("home");
-  ["studio-mode-bar", "canvas-panel-head", "canvas-frame", "canvas-brush-controls"].forEach(
-    (id) => {
-      const element = getElement(id);
-      element.parentNode = home;
-      home.children.push(element);
-    }
-  );
+  const portalIds = [
+    "canvas-panel-head",
+    "canvas-frame",
+    "canvas-brush-controls",
+    "block-presets",
+    "block-seg-strip",
+    "block-distort",
+    "panel-duel",
+    "duel-probs-wrap",
+    "xray-digit-pills",
+    "fashion-stage-controls",
+    "xray-specialist-note",
+    "decomp-strip",
+    "nn-graph-wrap",
+    "conv1-grid-block",
+    "conv2-grid-block",
+    "conv3-grid-block",
+    "umap-block",
+    "atlas-toolbar",
+    "dual-atlas-grid",
+  ];
+  portalIds.forEach((id) => {
+    const element = getElement(id);
+    element.parentNode = home;
+    home.children.push(element);
+  });
+
   const document = {
     body: getElement("body"),
     getElementById: getElement,
@@ -94,6 +131,12 @@ function createTourHarness() {
     window,
     document,
     requestAnimationFrame: window.requestAnimationFrame,
+    setInterval: (callback) => {
+      const id = ++nextTimerId;
+      timers.set(id, callback);
+      return id;
+    },
+    clearInterval: (id) => timers.delete(id),
     setTimeout: (callback) => {
       const id = ++nextTimerId;
       timers.set(id, callback);
@@ -110,89 +153,75 @@ function createTourHarness() {
   return {
     document,
     window,
-    flushTimers() {
-      for (const [id, callback] of timers) {
-        timers.delete(id);
-        callback();
-      }
-    },
+    home,
+    portalIds,
   };
 }
 
-test("the next phase switches in the background behind the interstitial once covered", async () => {
-  const { document, window, flushTimers } = createTourHarness();
-  const studio = {
+function createStudioMock() {
+  return {
     getState: () => ({
       activeMode: "digits",
       hasInk: true,
       isFullscreen: false,
+      isUmapFullscreen: false,
+      isInspectorOpen: false,
       segmentedCount: 1,
       cfg: { itemSingular: "digit", itemPlural: "digits" },
     }),
+    getUiComplexity: () => "beginner",
+    computeActiveNeuronTrace: () => [],
+    clearNeuronSelection() {},
+    setUmapAutoSpin() {},
+    setLeftDrawerTab() {},
+    setStudioTab() {},
     setLenisEnabled() {},
     syncScrollLayout() {},
+    scheduleInference() {},
+    renderUmap() {},
+    renderAtlas() {},
+    revealFullStudio() {},
   };
-  const tour = window.FeatureScopeTour;
+}
 
-  tour.init(studio);
+test("5-phase tour starts at 01 / 05 with concept strip + dataset cards and no blocking interstitial", async () => {
+  const { document, window } = createTourHarness();
+  const tour = window.FeatureScopeTour;
+  tour.init(createStudioMock());
   await tour.start();
 
-  const interstitialButton = document.getElementById("tour-interstitial-btn");
-  interstitialButton.dispatch("click", { stopPropagation() {} });
-  flushTimers();
-
-  document.getElementById("tour-next-btn").dispatch("click");
-
-  // While the interstitial is still fading in, phase 1 stays behind it (no flash)
-  assert.equal(document.getElementById("tour-step-pill").textContent, "01 / 08");
-  assert.equal(document.getElementById("tour-body").children[0].className, "tour-ds-grid");
-  assert.equal(
-    document.getElementById("tour-interstitial-title").textContent,
-    "Draw or load a digit"
-  );
-
-  // Once the interstitial has fully faded in, phase 2 mounts in the background before clicking Continue
-  flushTimers();
-  assert.equal(document.getElementById("tour-step-pill").textContent, "02 / 08");
-  assert.equal(document.getElementById("tour-body").children[0].className, "tour-two-col");
-  assert.equal(document.getElementById("tour-interstitial").hidden, false);
-
-  // Clicking Continue fades out the interstitial onto the already-switched phase 2
-  interstitialButton.dispatch("click", { stopPropagation() {} });
-  assert.equal(document.getElementById("tour-step-pill").textContent, "02 / 08");
-  flushTimers();
-  assert.equal(document.getElementById("tour-interstitial").hidden, true);
+  assert.equal(document.getElementById("tour-step-pill").textContent, "01 / 05");
+  const bodyChildren = document.getElementById("tour-body").children;
+  assert.equal(bodyChildren[0].className, "tour-concept-strip");
+  assert.equal(bodyChildren[1].className, "tour-ds-grid");
+  assert.equal(document.getElementById("tour-progress").children.length, 5);
 });
 
-test("clicking Continue early switches phases immediately before fade-out", async () => {
-  const { document, window, flushTimers } = createTourHarness();
-  const studio = {
-    getState: () => ({
-      activeMode: "digits",
-      hasInk: true,
-      isFullscreen: false,
-      segmentedCount: 1,
-      cfg: { itemSingular: "digit", itemPlural: "digits" },
-    }),
-    setLenisEnabled() {},
-    syncScrollLayout() {},
-  };
+test("Phase 2 merges Canvas + Distortion + Duel, Phase 3 merges Decomp + X-Ray, and stop restores all DOM homes", async () => {
+  const { document, window, home, portalIds } = createTourHarness();
   const tour = window.FeatureScopeTour;
-
-  tour.init(studio);
+  tour.init(createStudioMock());
   await tour.start();
 
-  const interstitialButton = document.getElementById("tour-interstitial-btn");
-  interstitialButton.dispatch("click", { stopPropagation() {} });
-  flushTimers();
-
+  // Advance directly to Phase 2 (no interstitial click needed)
   document.getElementById("tour-next-btn").dispatch("click");
-  assert.equal(document.getElementById("tour-step-pill").textContent, "01 / 08");
+  await Promise.resolve();
+  assert.equal(document.getElementById("tour-step-pill").textContent, "02 / 05");
+  assert.equal(document.getElementById("canvas-frame").parentNode.parentNode.parentNode.id, "tour-body");
+  assert.equal(document.getElementById("block-distort").parentNode.parentNode.parentNode.id, "tour-body");
+  assert.equal(document.getElementById("panel-duel").parentNode.parentNode.parentNode.id, "tour-body");
+  assert.equal(document.getElementById("duel-probs-wrap").parentNode.parentNode.parentNode.id, "tour-body");
 
-  // Dismissing before the 450ms cover timer fires still switches before fade-out starts
-  interstitialButton.dispatch("click", { stopPropagation() {} });
-  assert.equal(document.getElementById("tour-step-pill").textContent, "02 / 08");
-  assert.equal(document.getElementById("tour-body").children[0].className, "tour-two-col");
-  flushTimers();
-  assert.equal(document.getElementById("tour-interstitial").hidden, true);
+  // Advance directly to Phase 3 (merged Decomp + X-Ray)
+  document.getElementById("tour-next-btn").dispatch("click");
+  await Promise.resolve();
+  assert.equal(document.getElementById("tour-step-pill").textContent, "03 / 05");
+  assert.equal(document.getElementById("decomp-strip").parentNode.parentNode.id, "tour-body");
+  assert.equal(document.getElementById("nn-graph-wrap").parentNode.parentNode.id, "tour-body");
+
+  // Exit tour -> every portal node returns cleanly to its original home
+  await tour.stop({ revealStudio: true, markSeen: false });
+  portalIds.forEach((id) => {
+    assert.equal(document.getElementById(id).parentNode, home, `${id} should be restored to home`);
+  });
 });

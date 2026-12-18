@@ -10,9 +10,13 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css?v=fs34" />
+    <link rel="stylesheet" href="./styles.css?v=fs43" />
   </head>
   <body class="intro-active">
+    <!-- Living Ambient Specimen Background + Foreground Pickup Layer -->
+    <canvas id="ambient-bg-canvas" class="ambient-bg-canvas" aria-hidden="true"></canvas>
+    <canvas id="ambient-pickup-canvas" class="ambient-pickup-canvas" aria-hidden="true"></canvas>
+
     <!-- Paper-Tube Free-Fall Intro (idle horizontal spin -> click button to zoom & dim) -->
     <div class="intro-overlay" id="intro-overlay" aria-label="FeatureScope dataset tunnel intro">
       <canvas id="intro-canvas"></canvas>
@@ -97,6 +101,7 @@
           <button class="topbar__btn" id="start-tour-btn" type="button">Guided tour</button>
           <button class="topbar__btn" id="replay-intro-btn" type="button">Replay intro</button>
           <button class="topbar__btn" id="open-server-modal-btn" type="button">Backend server</button>
+          <button class="topbar__btn" id="ambient-motion-btn" type="button" aria-pressed="true" title="Pause or resume floating background specimens">Bg: Live</button>
         </nav>
 
         <button
@@ -148,12 +153,17 @@
     </header>
 
     <section class="tour-shell" id="tour-shell" aria-label="FeatureScope guided presentation" hidden>
+      <div class="tour-sting-banner mono" id="tour-sting-banner" aria-hidden="true"></div>
       <div class="tour-card" id="tour-card" data-step="1">
         <header class="tour-card__head">
           <div class="tour-card__toprow">
             <div class="tour-card__badges">
-              <span class="tour-step-pill mono" id="tour-step-pill">01 / 08</span>
+              <span class="tour-step-pill mono" id="tour-step-pill">01 / 05</span>
               <span class="tour-mode-pill mono" id="tour-mode-pill">Digits · MNIST</span>
+              <div class="seg-toggle seg-toggle--xs complexity-toggle" role="group" aria-label="Explanation detail level">
+                <button class="seg-toggle__btn is-active" type="button" data-complexity="beginner" aria-pressed="true">Simple</button>
+                <button class="seg-toggle__btn" type="button" data-complexity="technical" aria-pressed="false">Technical</button>
+              </div>
             </div>
             <div class="tour-progress" id="tour-progress" role="tablist" aria-label="Presentation steps"></div>
           </div>
@@ -174,108 +184,57 @@
       </div>
     </section>
 
-    <div class="tour-interstitial" id="tour-interstitial" hidden role="dialog" aria-modal="true" aria-live="polite" aria-label="Next guided tour phase">
-      <div class="tour-interstitial__inner">
-        <span class="tour-interstitial__kicker mono" id="tour-interstitial-kicker">PHASE 01 OF 08</span>
-        <h2 class="tour-interstitial__title" id="tour-interstitial-title"></h2>
-        <p class="tour-interstitial__sub" id="tour-interstitial-sub"></p>
-        <button class="btn btn--primary tour-interstitial__btn" id="tour-interstitial-btn" type="button">
-          Continue
-        </button>
-        <span class="tour-interstitial__skip mono">Press any key or tap Continue</span>
-      </div>
-    </div>
-
     <main class="page">
-      <!-- HERO: Asymmetric workbench header with tabular telemetry -->
-      <section class="section hero" id="hero">
-        <div class="hero__grid">
-          <div class="hero__copy">
-            <h1 class="hero__title js-hero-reveal" id="hero-title">
-              Inspect every layer of a CNN in the browser
-            </h1>
-            <p class="hero__sub js-hero-reveal" id="hero-sub">
-              Draw a single digit, a multi-digit number like <code>2026</code>, or switch to
-              Fashion-MNIST to compare baseline and hardened CNNs live in WebAssembly with
-              feature maps, <code>28×28</code> occlusion, and 10,000-sample UMAP maps.
-            </p>
-            <div class="hero__actions js-hero-reveal">
-              <a class="btn btn--primary" href="#lab" data-scroll-to="#lab">
-                Open studio
-              </a>
-              <a class="btn" href="#atlas" data-scroll-to="#atlas">
-                Browse error atlas
-              </a>
-            </div>
-          </div>
-
-          <div class="hero__metrics js-hero-reveal" aria-label="Model benchmarks">
-            <div class="metric-card">
-              <div class="metric-card__label" id="hero-metric-acc-label">MNIST test accuracy</div>
-              <div class="metric-card__value mono" id="hero-mnist-acc">98.81% / 98.44%</div>
-              <div class="metric-card__meta mono" id="hero-metric-acc-meta">Baseline vs. Hardened</div>
-            </div>
-            <div class="metric-card">
-              <div class="metric-card__label">In-browser inference</div>
-              <div class="metric-card__value mono" id="hero-latency">&lt;3.0 ms</div>
-              <div class="metric-card__meta mono">ONNX Runtime WASM</div>
-            </div>
-            <div class="metric-card">
-              <div class="metric-card__label" id="hero-metric-extra-label">Freehand benchmark</div>
-              <div class="metric-card__value mono" id="hero-metric-extra-val">41.2% → 85.2% <span class="metric-card__delta">+44.0%</span></div>
-              <div class="metric-card__meta mono" id="hero-metric-extra-meta">300 real-world samples</div>
-            </div>
-            <div class="metric-card">
-              <div class="metric-card__label">Indexed test atlas</div>
-              <div class="metric-card__value mono">10,000</div>
-              <div class="metric-card__meta mono" id="hero-metric-atlas-meta">Parametric UMAP</div>
-            </div>
-          </div>
+      <!-- ALWAYS-VISIBLE EDITORIAL HERO (Header + Body text + dense floating specimens) -->
+      <section class="section hero hero--editorial" id="hero">
+        <div class="hero__copy">
+          <h1 class="hero__title" id="hero-title">
+            Inspect every layer of a CNN in the browser
+          </h1>
+          <p class="hero__sub" id="hero-sub">
+            Draw a single digit, a multi-digit number like <code>2026</code>, or switch to
+            Fashion-MNIST to compare baseline and hardened CNNs live in WebAssembly with
+            feature maps, <code>28×28</code> occlusion, and 10,000-sample UMAP maps.
+          </p>
         </div>
       </section>
 
-      <!-- UNIFIED GLASS-BOX STUDIO -->
-      <section class="section" id="lab">
-        <div class="section__header js-reveal">
-          <div>
-            <h2 class="section__title">Interactive bench</h2>
-            <p class="section__desc" id="lab-section-desc">
-              Strokes pass through 1998 MNIST center-of-mass framing and horizontal overlap merging
-              (keeping two-stroke <code>4</code>, <code>5</code>, and <code>7</code> intact) before
-              scoring both ONNX models locally.
-            </p>
-          </div>
-          <div class="section__meta mono" id="lab-section-meta">6 layers · 14 ONNX outputs</div>
-        </div>
-
-        <div class="studio-grid">
-          <!-- LEFT: MULTI-ITEM CANVAS + PREPROCESSING + DISTORTIONS -->
-          <div class="panel js-reveal" id="panel-canvas" data-lenis-prevent>
-            <div class="studio-mode-bar" id="studio-mode-bar">
-              <div class="mode-switch mode-switch--studio" role="group" aria-label="Studio mode">
-                <button
-                  class="mode-switch__btn is-active"
-                  type="button"
-                  data-mode="digits"
-                  aria-pressed="true"
-                >
-                  Digits · MNIST
-                </button>
-                <button
-                  class="mode-switch__btn"
-                  type="button"
-                  data-mode="fashion"
-                  aria-pressed="false"
-                >
-                  Fashion · Apparel
-                </button>
+      <!-- ZERO-SCROLL STICKY COCKPIT WORKBENCH -->
+      <section class="section section--workbench" id="lab">
+        <div class="workbench-grid">
+          <!-- LEFT STICKY COLUMN: HERO CANVAS + INTEGRATED DUEL + DRAWER TABS -->
+          <div class="panel workbench-left" id="panel-canvas" data-lenis-prevent>
+            <div class="workbench-top-controls">
+              <div class="studio-mode-bar" id="studio-mode-bar">
+                <div class="mode-switch mode-switch--studio" role="group" aria-label="Studio mode">
+                  <button
+                    class="mode-switch__btn is-active"
+                    type="button"
+                    data-mode="digits"
+                    aria-pressed="true"
+                  >
+                    Digits · MNIST
+                  </button>
+                  <button
+                    class="mode-switch__btn"
+                    type="button"
+                    data-mode="fashion"
+                    aria-pressed="false"
+                  >
+                    Fashion · Apparel
+                  </button>
+                </div>
+              </div>
+              <div class="seg-toggle seg-toggle--xs complexity-toggle" role="group" aria-label="Label style">
+                <button class="seg-toggle__btn is-active" type="button" data-complexity="beginner" aria-pressed="true">Simple</button>
+                <button class="seg-toggle__btn" type="button" data-complexity="technical" aria-pressed="false">Technical</button>
               </div>
             </div>
 
-            <div class="panel__head" id="canvas-panel-head">
-              <h3 class="panel__title" id="canvas-panel-title">Multi-digit canvas</h3>
+            <div class="panel__head panel__head--compact" id="canvas-panel-head">
+              <h3 class="panel__title" id="canvas-panel-title">Draw a digit</h3>
               <button class="btn btn--sm" id="clear-btn" type="button">
-                <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M3 6h18" />
                   <path d="M8 6V4h8v2" />
                   <path d="M19 6l-1 14H6L5 6" />
@@ -290,190 +249,220 @@
               <div class="canvas-hint" id="canvas-hint">Hold left-click to draw · Hold right-click to erase</div>
             </div>
 
-            <div class="controls" id="canvas-brush-controls">
+            <div class="controls controls--compact" id="canvas-brush-controls">
               <label class="slider-wrap" for="brush-size">
                 <span>Brush</span>
                 <input id="brush-size" type="range" min="8" max="28" value="16" />
                 <span class="mono slider-val" id="brush-value">16px</span>
               </label>
               <div class="canvas-input-legend mono" id="canvas-input-legend">
-                <span><kbd class="kbd">LMB</kbd> Hold left-click to draw</span>
-                <span><kbd class="kbd">RMB</kbd> Hold right-click to erase</span>
+                <span><kbd class="kbd kbd--xs">LMB</kbd> Draw</span>
+                <span><kbd class="kbd kbd--xs">RMB</kbd> Erase</span>
               </div>
             </div>
 
-            <div class="subblock" id="block-presets">
-              <div class="subblock__label">
-                <span id="presets-label">Digit samples &amp; presets</span>
-                <span class="mono" id="sample-meta"></span>
+            <!-- INTEGRATED COMPACT MODEL DUEL (Always visible right below Canvas) -->
+            <div class="duel-compact" id="panel-duel">
+              <div class="duel-compact__head">
+                <div class="duel-compact__title-wrap">
+                  <h3 class="panel__title" id="duel-title">Live AI verdict</h3>
+                  <span class="duel-agree-badge mono" id="duel-agree-badge" hidden>—</span>
+                </div>
+                <span class="mono panel__meta" id="latency-readout">— ms</span>
               </div>
-              <div class="presets__group" id="presets-digits">
-                <button class="btn btn--sm btn--accent-soft sample-real-btn" id="open-digits-list-btn" type="button">
-                  <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <rect x="3" y="3" width="7" height="7" rx="1" />
-                    <rect x="14" y="3" width="7" height="7" rx="1" />
-                    <rect x="3" y="14" width="7" height="7" rx="1" />
-                    <rect x="14" y="14" width="7" height="7" rx="1" />
-                  </svg>
-                  <span>Digit list</span>
-                  <span class="sample-real-btn__count mono">300 · 28×28</span>
-                </button>
-                <div class="presets__row">
-                  <button class="btn btn--sm" type="button" data-preset="num2026">2026</button>
-                  <button class="btn btn--sm" type="button" data-preset="tilted7">Tilted 7</button>
-                  <button class="btn btn--sm" type="button" data-preset="offcenter6">Off-center 6</button>
-                  <button class="btn btn--sm" type="button" data-preset="twostroke5">Two-stroke 5</button>
-                  <button class="btn btn--sm" type="button" data-preset="smiley">Smiley face</button>
-                  <button class="btn btn--sm" type="button" data-preset="letterA">Letter A</button>
+
+              <div class="duel-cards duel-cards--compact">
+                <div class="duel-card" id="base-card">
+                  <div class="duel-card__head">
+                    <span class="duel-card__name"><i class="series-dot series-dot--base"></i><span id="base-model-name">Simple AI</span></span>
+                    <span class="mono" id="base-ms">— ms</span>
+                  </div>
+                  <div class="duel-card__body-row">
+                    <div class="duel-card__digit mono" id="base-digit">—</div>
+                    <div class="duel-card__meta-stack">
+                      <div class="duel-card__sub mono" id="base-conf">Confidence: —</div>
+                      <div class="duel-card__sub mono tech-only" id="base-entropy">Entropy: —</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="duel-card duel-card--hardened" id="hard-card">
+                  <div class="duel-card__head">
+                    <span class="duel-card__name"><i class="series-dot series-dot--hard"></i><span id="hard-model-name">Hardened AI</span></span>
+                    <span class="mono" id="hard-ms">— ms</span>
+                  </div>
+                  <div class="duel-card__body-row">
+                    <div class="duel-card__digit mono" id="hard-digit">—</div>
+                    <div class="duel-card__meta-stack">
+                      <div class="duel-card__sub mono" id="hard-conf">Waiting for model</div>
+                      <div class="cascade-row" id="hard-cascade-row" hidden>
+                        <span class="cascade-badge mono" id="hard-cascade-badge">Specialist Active</span>
+                        <div class="cascade-detail mono" id="hard-cascade-detail"></div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
-              <div class="presets__fashion" id="presets-fashion" hidden>
-                <button class="btn btn--sm btn--accent-soft sample-real-btn" id="open-fashion-list-btn" type="button">
-                  <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <rect x="3" y="3" width="7" height="7" rx="1" />
-                    <rect x="14" y="3" width="7" height="7" rx="1" />
-                    <rect x="3" y="14" width="7" height="7" rx="1" />
-                    <rect x="14" y="14" width="7" height="7" rx="1" />
-                  </svg>
-                  <span>Fashion list</span>
-                  <span class="sample-real-btn__count mono">300 · 28×28</span>
-                </button>
-                <div class="presets__row">
-                  <button class="btn btn--sm" type="button" data-preset="fashion_tshirt">T-shirt</button>
-                  <button class="btn btn--sm" type="button" data-preset="fashion_trouser">Trouser</button>
-                  <button class="btn btn--sm" type="button" data-preset="fashion_sneaker">Sneaker</button>
-                  <button class="btn btn--sm" type="button" data-preset="fashion_bag">Bag</button>
-                  <button class="btn btn--sm" type="button" data-preset="fashion_coat">Coat</button>
-                  <button class="btn btn--sm" type="button" data-preset="fashion_outfit">Outfit (3 items)</button>
+
+              <div class="duel-top3-strip" id="duel-top3-strip" aria-label="Top 3 predicted classes"></div>
+            </div>
+
+            <!-- LEFT DRAWER TABS: Samples | Stress-Test | All 10 Probs -->
+            <div class="workbench-tabs workbench-tabs--sm" id="left-drawer-tabs" role="tablist" aria-label="Canvas tools and details">
+              <button class="workbench-tab is-active" type="button" role="tab" data-left-tab="samples" aria-selected="true">Samples</button>
+              <button class="workbench-tab" type="button" role="tab" data-left-tab="distort" aria-selected="false">
+                <span>Stress-test</span>
+                <span class="tab-dot" id="distort-active-dot" hidden aria-hidden="true"></span>
+              </button>
+              <button class="workbench-tab" type="button" role="tab" data-left-tab="probs" aria-selected="false">All 10 probs</button>
+            </div>
+
+            <div class="left-drawer-pane" id="left-pane-samples">
+              <div class="subblock subblock--compact" id="block-presets">
+                <div class="subblock__label">
+                  <span id="presets-label">Samples &amp; presets</span>
+                  <span class="mono" id="sample-meta"></span>
+                </div>
+                <div class="presets__group" id="presets-digits">
+                  <button class="btn btn--sm btn--accent-soft sample-real-btn" id="open-digits-list-btn" type="button">
+                    <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="3" y="3" width="7" height="7" rx="1" />
+                      <rect x="14" y="3" width="7" height="7" rx="1" />
+                      <rect x="3" y="14" width="7" height="7" rx="1" />
+                      <rect x="14" y="14" width="7" height="7" rx="1" />
+                    </svg>
+                    <span>Digit list</span>
+                    <span class="sample-real-btn__count mono">300 · 28×28</span>
+                  </button>
+                  <div class="presets__row">
+                    <button class="btn btn--sm" type="button" data-preset="num2026">2026</button>
+                    <button class="btn btn--sm" type="button" data-preset="tilted7">Tilted 7</button>
+                    <button class="btn btn--sm" type="button" data-preset="offcenter6">Off-center 6</button>
+                    <button class="btn btn--sm" type="button" data-preset="twostroke5">Two-stroke 5</button>
+                    <button class="btn btn--sm" type="button" data-preset="smiley">Smiley face</button>
+                    <button class="btn btn--sm" type="button" data-preset="letterA">Letter A</button>
+                  </div>
+                </div>
+                <div class="presets__fashion" id="presets-fashion" hidden>
+                  <button class="btn btn--sm btn--accent-soft sample-real-btn" id="open-fashion-list-btn" type="button">
+                    <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="3" y="3" width="7" height="7" rx="1" />
+                      <rect x="14" y="3" width="7" height="7" rx="1" />
+                      <rect x="3" y="14" width="7" height="7" rx="1" />
+                      <rect x="14" y="14" width="7" height="7" rx="1" />
+                    </svg>
+                    <span>Fashion list</span>
+                    <span class="sample-real-btn__count mono">300 · 28×28</span>
+                  </button>
+                  <div class="presets__row">
+                    <button class="btn btn--sm" type="button" data-preset="fashion_tshirt">T-shirt</button>
+                    <button class="btn btn--sm" type="button" data-preset="fashion_trouser">Trouser</button>
+                    <button class="btn btn--sm" type="button" data-preset="fashion_sneaker">Sneaker</button>
+                    <button class="btn btn--sm" type="button" data-preset="fashion_bag">Bag</button>
+                    <button class="btn btn--sm" type="button" data-preset="fashion_coat">Coat</button>
+                    <button class="btn btn--sm" type="button" data-preset="fashion_outfit">Outfit (3 items)</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="subblock subblock--compact" id="block-seg-strip">
+                <div class="subblock__label">
+                  <span>Segmented 28×28 strip</span>
+                  <span class="mono" id="seg-count">0 digits</span>
+                </div>
+                <div class="seg-strip" id="seg-strip">
+                  <span class="empty-note mono">Draw above to segment</span>
                 </div>
               </div>
             </div>
 
-            <div class="subblock" id="block-seg-strip">
-              <div class="subblock__label">
-                <span>Segmented 28×28 strip</span>
-                <span class="mono" id="seg-count">0 digits</span>
-              </div>
-              <div class="seg-strip" id="seg-strip">
-                <span class="empty-note mono">Draw above to segment</span>
+            <div class="left-drawer-pane" id="left-pane-distort" hidden>
+              <div class="subblock subblock--compact" id="block-distort">
+                <div class="subblock__label">
+                  <span>Distortion stress-test</span>
+                  <button class="btn btn--sm btn--ghost" id="reset-distort-btn" type="button">Reset</button>
+                </div>
+                <div class="distort-grid">
+                  <label class="distort-row">
+                    <span>Rotate</span>
+                    <input id="distort-rot" type="range" min="-35" max="35" value="0" />
+                    <span class="mono" id="distort-rot-val">0°</span>
+                  </label>
+                  <label class="distort-row">
+                    <span>Shift X</span>
+                    <input id="distort-sx" type="range" min="-6" max="6" value="0" />
+                    <span class="mono" id="distort-sx-val">0px</span>
+                  </label>
+                  <label class="distort-row">
+                    <span>Shift Y</span>
+                    <input id="distort-sy" type="range" min="-6" max="6" value="0" />
+                    <span class="mono" id="distort-sy-val">0px</span>
+                  </label>
+                  <label class="distort-row">
+                    <span>Stroke</span>
+                    <input id="distort-morph" type="range" min="-1" max="1" step="0.1" value="0" />
+                    <span class="mono" id="distort-morph-val">0.0</span>
+                  </label>
+                  <label class="distort-row">
+                    <span>Noise</span>
+                    <input id="distort-noise" type="range" min="0" max="0.25" step="0.01" value="0" />
+                    <span class="mono" id="distort-noise-val">0.00</span>
+                  </label>
+                </div>
               </div>
             </div>
 
-            <div class="subblock" id="block-distort">
-              <div class="subblock__label">
-                <span>Distortion stress-test</span>
-                <button class="btn btn--sm btn--ghost" id="reset-distort-btn" type="button">Reset</button>
-              </div>
-              <div class="distort-grid">
-                <label class="distort-row">
-                  <span>Rotate</span>
-                  <input id="distort-rot" type="range" min="-35" max="35" value="0" />
-                  <span class="mono" id="distort-rot-val">0°</span>
-                </label>
-                <label class="distort-row">
-                  <span>Shift X</span>
-                  <input id="distort-sx" type="range" min="-6" max="6" value="0" />
-                  <span class="mono" id="distort-sx-val">0px</span>
-                </label>
-                <label class="distort-row">
-                  <span>Shift Y</span>
-                  <input id="distort-sy" type="range" min="-6" max="6" value="0" />
-                  <span class="mono" id="distort-sy-val">0px</span>
-                </label>
-                <label class="distort-row">
-                  <span>Stroke</span>
-                  <input id="distort-morph" type="range" min="-1" max="1" step="0.1" value="0" />
-                  <span class="mono" id="distort-morph-val">0.0</span>
-                </label>
-                <label class="distort-row">
-                  <span>Noise</span>
-                  <input id="distort-noise" type="range" min="0" max="0.25" step="0.01" value="0" />
-                  <span class="mono" id="distort-noise-val">0.00</span>
-                </label>
+            <div class="left-drawer-pane" id="left-pane-probs" hidden>
+              <div class="duel-probs-wrap" id="duel-probs-wrap">
+                <div class="decoded-banner">
+                  <div class="decoded-box">
+                    <div class="decoded-box__lbl" id="decoded-base-lbl">Baseline sequence</div>
+                    <div class="decoded-box__val decoded-box__val--base mono" id="decoded-base">—</div>
+                  </div>
+                  <div class="decoded-box">
+                    <div class="decoded-box__lbl" id="decoded-hard-lbl">Hardened sequence</div>
+                    <div class="decoded-box__val decoded-box__val--hard mono" id="decoded-hard">—</div>
+                  </div>
+                </div>
+
+                <div class="cascade-explainer" id="fashion-cascade-explainer" hidden>
+                  <div class="cascade-explainer__head mono">How the Weighted Specialist works</div>
+                  <p class="cascade-explainer__body">
+                    First, the 10-class <strong>Base Large CNN</strong> scores the garment. Because
+                    <strong>T-shirt/top</strong>, <strong>Coat</strong>, and <strong>Shirt</strong> look
+                    similar at 28×28, whenever the base model predicts one of those three, a 2nd-stage
+                    <strong>Weighted 3-Class Specialist</strong> (trained with class weights on those three
+                    classes) automatically re-scores their combined probability mass—leaving the other 7
+                    classes untouched.
+                  </p>
+                </div>
+
+                <div class="prob-head">
+                  <span class="prob-title" id="prob-title">Class probabilities (0–9)</span>
+                  <div class="prob-legend">
+                    <span><i class="legend-swatch legend-swatch--base"></i><span id="prob-legend-base">Baseline</span></span>
+                    <span><i class="legend-swatch legend-swatch--hard"></i><span id="prob-legend-hard">Hardened</span></span>
+                  </div>
+                </div>
+
+                <div class="prob-list" id="prob-list"></div>
               </div>
             </div>
           </div>
 
-          <!-- RIGHT: LIVE MODEL DUEL -->
-          <div class="panel js-reveal" id="panel-duel">
-            <div class="panel__head">
-              <h3 class="panel__title">Model duel</h3>
-              <span class="mono panel__meta" id="latency-readout">— ms</span>
-            </div>
-
-            <div class="decoded-banner">
-              <div class="decoded-box">
-                <div class="decoded-box__lbl" id="decoded-base-lbl">Baseline sequence</div>
-                <div class="decoded-box__val decoded-box__val--base mono" id="decoded-base">—</div>
-              </div>
-              <div class="decoded-box">
-                <div class="decoded-box__lbl" id="decoded-hard-lbl">Hardened sequence</div>
-                <div class="decoded-box__val decoded-box__val--hard mono" id="decoded-hard">—</div>
-              </div>
-            </div>
-
-            <div class="duel-cards">
-              <div class="duel-card" id="base-card">
-                <div class="duel-card__head">
-                  <span class="duel-card__name"><i class="series-dot series-dot--base"></i><span id="base-model-name">BaselineCNN</span></span>
-                  <span class="mono" id="base-ms">— ms</span>
-                </div>
-                <div class="duel-card__digit mono" id="base-digit">—</div>
-                <div class="duel-card__sub mono" id="base-conf">Confidence: —</div>
-                <div class="duel-card__sub mono" id="base-entropy">Entropy: —</div>
-              </div>
-
-              <div class="duel-card duel-card--hardened" id="hard-card">
-                <div class="duel-card__head">
-                  <span class="duel-card__name"><i class="series-dot series-dot--hard"></i><span id="hard-model-name">HardenedCNN</span></span>
-                  <span class="mono" id="hard-ms">— ms</span>
-                </div>
-                <div class="duel-card__digit mono" id="hard-digit">—</div>
-                <div class="duel-card__sub mono" id="hard-conf">Waiting for model</div>
-                <div class="cascade-row" id="hard-cascade-row" hidden>
-                  <span class="cascade-badge mono" id="hard-cascade-badge">Cascade Specialist Active</span>
-                  <div class="cascade-detail mono" id="hard-cascade-detail"></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="cascade-explainer" id="fashion-cascade-explainer" hidden>
-              <div class="cascade-explainer__head mono">How the Weighted Specialist works</div>
-              <p class="cascade-explainer__body">
-                First, the 10-class <strong>Base Large CNN</strong> scores the garment. Because
-                <strong>T-shirt/top</strong>, <strong>Coat</strong>, and <strong>Shirt</strong> look
-                similar at 28×28, whenever the base model predicts one of those three, a 2nd-stage
-                <strong>Weighted 3-Class Specialist</strong> (trained with class weights on those three
-                classes) automatically re-scores their combined probability mass—leaving the other 7
-                classes untouched.
-              </p>
-            </div>
-
-            <div class="prob-head">
-              <span class="prob-title" id="prob-title">Class probabilities (0–9)</span>
-              <div class="prob-legend">
-                <span><i class="legend-swatch legend-swatch--base"></i><span id="prob-legend-base">Baseline</span></span>
-                <span><i class="legend-swatch legend-swatch--hard"></i><span id="prob-legend-hard">Hardened</span></span>
-              </div>
-            </div>
-
-            <div class="prob-list" id="prob-list"></div>
-          </div>
-
-          <!-- FULL-WIDTH: GLASS-BOX NEURAL NETWORK X-RAY & MULTI-ITEM UMAP -->
-          <div class="panel panel--xray-full js-reveal" id="xray-panel">
-            <div class="panel__head panel__head--wrap">
+          <!-- RIGHT LIVE INSPECTOR COLUMN: 5-STAGE STRIP + 4 INSTANT TABS -->
+          <div class="panel workbench-right" id="xray-panel">
+            <div class="panel__head panel__head--wrap panel__head--compact">
               <div>
-                <h3 class="panel__title">Neural network X-ray &amp; UMAP atlas</h3>
+                <h3 class="panel__title" id="xray-panel-title">Inside the AI brain</h3>
                 <p class="panel__sub" id="xray-panel-sub">
-                  Trace how each segmented digit decomposes into edge, curve, and loop activations
-                  across all six HardenedCNN layers.
+                  Watch how your drawing turns into edges, shapes, parts, and a final prediction in real time.
                 </p>
               </div>
               <div class="panel__actions">
                 <span class="mono panel__status" id="xray-status">Active digit #1</span>
                 <button class="btn btn--sm" id="xray-play-btn" type="button">
-                  <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polygon points="6 4 20 12 6 20 6 4" />
                   </svg>
                   <span>Play all</span>
@@ -498,50 +487,50 @@
               whenever the Base Large CNN predicts one of those three.
             </div>
 
-            <div class="xray-all-digits-strip" id="xray-all-digits-strip">
-              <span class="empty-note mono">
-                Draw digits or choose <code>2026</code> to compare every digit pipeline
-              </span>
+            <!-- PERSISTENT 5-STAGE PIPELINE STRIP (Always visible at top of right column) -->
+            <div class="decomp-strip" id="decomp-strip">
+              <div class="decomp-card" data-decomp-stage="0" title="Click to inspect Input pixels">
+                <canvas id="decomp-input" width="28" height="28"></canvas>
+                <div class="decomp-card__title" id="decomp-c0-title">Input</div>
+                <div class="decomp-card__sub mono tech-only">28×28</div>
+              </div>
+              <div class="decomp-card" data-decomp-stage="1" title="Click to inspect Layer 1 edge detectors">
+                <canvas id="decomp-conv1" width="28" height="28"></canvas>
+                <div class="decomp-card__title" id="decomp-c1-title">1. Edges</div>
+                <div class="decomp-card__sub mono tech-only" id="decomp-c1-sub">24 @ 28×28</div>
+              </div>
+              <div class="decomp-card" data-decomp-stage="2" title="Click to inspect Layer 2 shape detectors">
+                <canvas id="decomp-conv2" width="28" height="28"></canvas>
+                <div class="decomp-card__title" id="decomp-c2-title">2. Shapes</div>
+                <div class="decomp-card__sub mono tech-only" id="decomp-c2-sub">24 @ 14×14</div>
+              </div>
+              <div class="decomp-card" data-decomp-stage="3" title="Click to inspect Layer 3 part detectors">
+                <canvas id="decomp-conv3" width="28" height="28"></canvas>
+                <div class="decomp-card__title" id="decomp-c3-title">3. Parts</div>
+                <div class="decomp-card__sub mono tech-only" id="decomp-c3-sub">48 @ 7×7</div>
+              </div>
+              <div class="decomp-card" data-decomp-stage="4" title="Green patches helped the prediction; red patches hurt it">
+                <canvas id="occlusion-canvas" width="28" height="28"></canvas>
+                <div class="decomp-card__title" id="decomp-c4-title">4. Key spot</div>
+                <div class="decomp-card__sub mono tech-only" id="occlusion-ms">49× map</div>
+              </div>
             </div>
 
-            <div class="xray-main-grid">
-              <!-- TOP BAND: 5-Stage Decomposition Strip -->
-              <div class="decomp-strip" id="decomp-strip">
-                <div class="decomp-card" data-decomp-stage="0">
-                  <canvas id="decomp-input" width="28" height="28"></canvas>
-                  <div class="decomp-card__title">Input (784)</div>
-                  <div class="decomp-card__sub mono">28×28</div>
-                </div>
-                <div class="decomp-card" data-decomp-stage="1">
-                  <canvas id="decomp-conv1" width="28" height="28"></canvas>
-                  <div class="decomp-card__title" id="decomp-c1-title">Conv1 edges</div>
-                  <div class="decomp-card__sub mono" id="decomp-c1-sub">24 @ 28×28</div>
-                </div>
-                <div class="decomp-card" data-decomp-stage="2">
-                  <canvas id="decomp-conv2" width="28" height="28"></canvas>
-                  <div class="decomp-card__title" id="decomp-c2-title">Conv2 + pool</div>
-                  <div class="decomp-card__sub mono" id="decomp-c2-sub">24 @ 14×14</div>
-                </div>
-                <div class="decomp-card" data-decomp-stage="3">
-                  <canvas id="decomp-conv3" width="28" height="28"></canvas>
-                  <div class="decomp-card__title" id="decomp-c3-title">Conv3 + pool</div>
-                  <div class="decomp-card__sub mono" id="decomp-c3-sub">48 @ 7×7</div>
-                </div>
-                <div class="decomp-card" data-decomp-stage="4">
-                  <canvas id="occlusion-canvas" width="28" height="28"></canvas>
-                  <div class="decomp-card__title">Occlusion</div>
-                  <div class="decomp-card__sub mono" id="occlusion-ms">49× map</div>
-                </div>
-              </div>
+            <!-- 4 INSTANT RIGHT-PANEL TABS (Zero-scroll live switching) -->
+            <div class="workbench-tabs" id="studio-view-tabs" role="tablist" aria-label="Right inspector views">
+              <button class="workbench-tab is-active" type="button" role="tab" data-studio-tab="xray" aria-selected="true">Brain X-Ray</button>
+              <button class="workbench-tab" type="button" role="tab" data-studio-tab="umap" aria-selected="false">3D Memory Map</button>
+              <button class="workbench-tab" type="button" role="tab" data-studio-tab="maps" aria-selected="false">Feature Maps</button>
+              <button class="workbench-tab" type="button" role="tab" data-studio-tab="atlas" aria-selected="false">Mistakes</button>
+            </div>
 
-              <!-- HERO BAND: Level Equal-Height Side-by-Side X-Ray + UMAP Projection -->
-              <div class="xray-visual-pair">
-                <div class="xray-graph-col">
-                  <div class="subblock__label xray-graph-header">
-                    <span>Interactive 6-layer X-ray</span>
-                    <span class="mono">Click any neuron to inspect</span>
-                  </div>
-                  <div class="nn-graph-wrap" id="nn-graph-wrap">
+            <div class="studio-pane" id="studio-pane-xray">
+              <div class="xray-graph-col">
+                <div class="subblock__label xray-graph-header">
+                  <span id="xray-graph-title">Interactive 6-layer X-ray</span>
+                  <span class="mono">Click any neuron to inspect</span>
+                </div>
+                <div class="nn-graph-wrap" id="nn-graph-wrap">
                     <canvas
                       id="nn-graph-canvas"
                       tabindex="0"
@@ -698,21 +687,34 @@
                     <span class="umap-chip"><i style="background:#e5484d"></i>Negative / inhibitory</span>
                   </div>
                 </div>
+              </div>
 
-                <!-- RIGHT: Multi-Item Live UMAP Projection -->
+              <div class="studio-pane" id="studio-pane-umap" hidden>
+                <!-- Multi-Item Live UMAP Projection -->
                 <div class="subblock xray-umap-col" id="umap-block">
                   <div class="subblock__label umap-header">
                     <span id="umap-title">10,000-digit UMAP projection</span>
                     <div class="umap-header__right">
                       <span class="mono" id="umap-coords">—</span>
+                      <div class="seg-toggle seg-toggle--xs" id="umap-scope-toggle" role="group" aria-label="Visible UMAP classes">
+                        <button class="seg-toggle__btn is-active" type="button" data-umap-scope="top3" aria-pressed="true" title="Show only the 3 most probable classes for the current prediction">Top 3</button>
+                        <button class="seg-toggle__btn" type="button" data-umap-scope="all" aria-pressed="false" title="Show all 10 classes">All 10</button>
+                      </div>
                       <div class="seg-toggle seg-toggle--xs" id="umap-repr-toggle" role="group" aria-label="UMAP representation">
-                        <button class="seg-toggle__btn is-active" type="button" data-umap-repr="dots" aria-pressed="true">Dots</button>
-                        <button class="seg-toggle__btn" type="button" data-umap-repr="images" aria-pressed="false">Images</button>
+                        <button class="seg-toggle__btn is-active" type="button" data-umap-repr="images" aria-pressed="true">Images</button>
+                        <button class="seg-toggle__btn" type="button" data-umap-repr="dots" aria-pressed="false">Dots</button>
                       </div>
                       <div class="seg-toggle seg-toggle--xs" id="umap-dim-toggle" role="group" aria-label="UMAP dimension">
-                        <button class="seg-toggle__btn is-active" type="button" data-umap-dim="2d" aria-pressed="true">2D</button>
-                        <button class="seg-toggle__btn" type="button" data-umap-dim="3d" aria-pressed="false">3D</button>
+                        <button class="seg-toggle__btn is-active" type="button" data-umap-dim="3d" aria-pressed="true">3D</button>
+                        <button class="seg-toggle__btn" type="button" data-umap-dim="2d" aria-pressed="false">2D</button>
                       </div>
+                      <button
+                        class="umap-pill-btn mono is-active"
+                        id="umap-tethers-btn"
+                        type="button"
+                        aria-pressed="true"
+                        title="Draw lines to the closest real images in true high-D embedding space"
+                      >Tethers</button>
                       <button
                         class="umap-fullscreen-btn"
                         id="umap-fullscreen-btn"
@@ -732,10 +734,10 @@
                     </div>
                   </div>
                   <div class="umap-wrap">
-                    <div id="umap-2d-stage" class="umap-2d-stage" data-lenis-prevent>
+                    <div id="umap-2d-stage" class="umap-2d-stage" hidden data-lenis-prevent>
                       <canvas id="umap-canvas" width="880" height="550"></canvas>
                       <div class="umap-3d-controls">
-                        <span class="umap-3d-hint mono" id="umap-2d-status">2D · 10,000 pts · Drag to pan · Scroll to zoom</span>
+                        <span class="umap-3d-hint mono" id="umap-2d-status">2D · 1,000 images (100/class) · Drag to pan · Scroll to zoom</span>
                         <div class="umap-3d-btns">
                           <button class="umap-3d-btn mono" id="umap-2d-zoom-out" type="button" aria-label="Zoom out 2D UMAP">−</button>
                           <button class="umap-3d-btn mono" id="umap-2d-zoom-in" type="button" aria-label="Zoom in 2D UMAP">+</button>
@@ -743,11 +745,11 @@
                         </div>
                       </div>
                     </div>
-                    <div id="umap-3d-stage" class="umap-3d-stage" hidden data-lenis-prevent>
+                    <div id="umap-3d-stage" class="umap-3d-stage" data-lenis-prevent>
                       <canvas id="umap-gl-canvas" width="880" height="550"></canvas>
                       <canvas id="umap-hud-canvas" width="880" height="550"></canvas>
                       <div class="umap-3d-controls">
-                        <span class="umap-3d-hint mono" id="umap-3d-status">WebGL · 10,000 pts · Drag to orbit</span>
+                        <span class="umap-3d-hint mono" id="umap-3d-status">WebGL · Top 3 classes · Drag to orbit</span>
                         <div class="umap-3d-btns">
                           <button class="umap-3d-btn mono" id="umap-3d-zoom-out" type="button" aria-label="Zoom out 3D UMAP">−</button>
                           <button class="umap-3d-btn mono" id="umap-3d-zoom-in" type="button" aria-label="Zoom in 3D UMAP">+</button>
@@ -761,109 +763,122 @@
                 </div>
               </div>
 
-              <!-- BOTTOM BAND: Color-Keyed Top-8 Feature Maps (3-up horizontal row on wide PC) -->
-              <div class="xray-maps-row">
-                <div class="subblock subblock--first" id="conv1-grid-block">
-                  <div class="subblock__label">
-                    <span id="conv1-grid-title">Conv1 top-8 edge maps</span>
-                    <span class="mono" id="conv1-grid-meta">24 ch · 28×28</span>
-                  </div>
-                  <div class="xray-grid" id="conv1-grid"></div>
+              <div class="studio-pane" id="studio-pane-maps" hidden>
+                <div class="xray-all-digits-strip" id="xray-all-digits-strip">
+                  <span class="empty-note mono">
+                    Draw digits or choose <code>2026</code> to compare every digit pipeline
+                  </span>
                 </div>
-
-                <div class="subblock" id="conv2-grid-block">
-                  <div class="subblock__label">
-                    <span id="conv2-grid-title">Conv2 top-8 pooled maps</span>
-                    <span class="mono" id="conv2-grid-meta">24 ch · 14×14</span>
+                <div class="xray-maps-row">
+                  <div class="subblock subblock--first" id="conv1-grid-block">
+                    <div class="subblock__label">
+                      <span id="conv1-grid-title">Conv1 top-8 edge maps</span>
+                      <span class="mono" id="conv1-grid-meta">24 ch · 28×28</span>
+                    </div>
+                    <div class="xray-grid" id="conv1-grid"></div>
                   </div>
-                  <div class="xray-grid" id="conv2-grid"></div>
-                </div>
 
-                <div class="subblock" id="conv3-grid-block">
-                  <div class="subblock__label">
-                    <span id="conv3-grid-title">Conv3 top-8 loop maps</span>
-                    <span class="mono" id="conv3-grid-meta">48 ch · 14×14</span>
+                  <div class="subblock" id="conv2-grid-block">
+                    <div class="subblock__label">
+                      <span id="conv2-grid-title">Conv2 top-8 pooled maps</span>
+                      <span class="mono" id="conv2-grid-meta">24 ch · 14×14</span>
+                    </div>
+                    <div class="xray-grid" id="conv2-grid"></div>
                   </div>
-                  <div class="xray-grid" id="conv3-grid"></div>
+
+                  <div class="subblock" id="conv3-grid-block">
+                    <div class="subblock__label">
+                      <span id="conv3-grid-title">Conv3 top-8 loop maps</span>
+                      <span class="mono" id="conv3-grid-meta">48 ch · 14×14</span>
+                    </div>
+                    <div class="xray-grid" id="conv3-grid"></div>
+                  </div>
                 </div>
               </div>
-            </div>
-          </div>
-        </div>
-      </section>
 
-      <!-- DUAL ERROR ATLAS -->
-      <section class="section" id="atlas">
-        <div class="section__header js-reveal">
-          <div>
-            <h2 class="section__title" id="atlas-section-title">10,000-digit error atlas</h2>
-            <p class="section__desc" id="atlas-section-desc">
-              Compare every mistake made by <code>BaselineCNN</code> and <code>HardenedCNN</code>
-              on the same MNIST test set. Click any off-diagonal cell on either matrix to filter
-              both galleries together.
-            </p>
-          </div>
-        </div>
+              <div class="studio-pane" id="studio-pane-atlas" hidden>
+                <section class="atlas-embedded" id="atlas">
+                  <div class="atlas-embedded__head">
+                    <div>
+                      <h3 class="panel__title" id="atlas-section-title">AI Hall of Mistakes</h3>
+                      <p class="panel__sub" id="atlas-section-desc">
+                        Compare every mistake made by <code>BaselineCNN</code> and <code>HardenedCNN</code>
+                        on the same MNIST test set. Click any off-diagonal cell on either matrix to filter
+                        both galleries together.
+                      </p>
+                    </div>
+                  </div>
 
-        <div class="atlas-toolbar js-reveal" id="atlas-toolbar">
-          <div class="atlas-tabs" id="atlas-diff-pills" role="tablist">
-            <button class="atlas-pill is-active" type="button" data-diff="all">All mistakes</button>
-            <button class="atlas-pill" type="button" data-diff="both" id="pill-both">Both wrong (—)</button>
-            <button class="atlas-pill" type="button" data-diff="unique" id="pill-unique">Model-specific</button>
-          </div>
-          <div class="panel__actions">
-            <span class="mono panel__status" id="cm-active-filter">Filter: all pairs</span>
-            <button class="btn btn--sm" id="cm-reset-btn" type="button">Reset filter</button>
-          </div>
-        </div>
+                  <div class="atlas-toolbar" id="atlas-toolbar">
+                    <div class="atlas-tabs" id="atlas-diff-pills" role="tablist">
+                      <button class="atlas-pill is-active" type="button" data-diff="all">All mistakes</button>
+                      <button class="atlas-pill" type="button" data-diff="both" id="pill-both">Both wrong (—)</button>
+                      <button class="atlas-pill" type="button" data-diff="unique" id="pill-unique">Model-specific</button>
+                    </div>
+                    <div class="panel__actions">
+                      <span class="mono panel__status" id="cm-active-filter">Filter: all pairs</span>
+                      <button class="btn btn--sm" id="cm-reset-btn" type="button">Reset filter</button>
+                    </div>
+                  </div>
 
-        <div class="dual-atlas-grid" id="dual-atlas-grid">
-          <!-- LEFT: BASELINE ERROR ATLAS -->
-          <div class="panel panel--baseline-atlas js-reveal">
-            <div class="panel__head">
-              <div>
-                <h3 class="panel__title"><i class="series-dot series-dot--base"></i><span id="base-atlas-title">BaselineCNN mistakes</span></h3>
-                <div class="mono panel__meta" id="base-atlas-stats">Loading baseline atlas</div>
+                  <div class="dual-atlas-grid" id="dual-atlas-grid">
+                    <!-- LEFT: BASELINE ERROR ATLAS -->
+                    <div class="panel panel--baseline-atlas">
+                      <div class="panel__head">
+                        <div>
+                          <h3 class="panel__title"><i class="series-dot series-dot--base"></i><span id="base-atlas-title">BaselineCNN mistakes</span></h3>
+                          <div class="mono panel__meta" id="base-atlas-stats">Loading baseline atlas</div>
+                        </div>
+                        <span class="mono panel__count" id="base-mistake-count">0 shown</span>
+                      </div>
+
+                      <div id="base-cm-container" class="mono empty-note">
+                        Loading confusion matrix…
+                      </div>
+
+                      <div class="subblock">
+                        <div class="subblock__label">
+                          <span id="base-mistake-title">Highest-confidence baseline mistakes</span>
+                        </div>
+                        <div class="mistake-grid" id="base-mistake-grid" data-lenis-prevent></div>
+                      </div>
+                    </div>
+
+                    <!-- RIGHT: HARDENED ERROR ATLAS -->
+                    <div class="panel panel--hardened-atlas">
+                      <div class="panel__head">
+                        <div>
+                          <h3 class="panel__title"><i class="series-dot series-dot--hard"></i><span id="hard-atlas-title">HardenedCNN mistakes</span></h3>
+                          <div class="mono panel__meta" id="hard-atlas-stats">Loading hardened atlas</div>
+                        </div>
+                        <span class="mono panel__count" id="hard-mistake-count">0 shown</span>
+                      </div>
+
+                      <div id="hard-cm-container" class="mono empty-note">
+                        Loading confusion matrix…
+                      </div>
+
+                      <div class="subblock">
+                        <div class="subblock__label">
+                          <span id="hard-mistake-title">Highest-confidence hardened mistakes</span>
+                        </div>
+                        <div class="mistake-grid" id="hard-mistake-grid" data-lenis-prevent></div>
+                      </div>
+                    </div>
+                  </div>
+                </section>
               </div>
-              <span class="mono panel__count" id="base-mistake-count">0 shown</span>
-            </div>
-
-            <div id="base-cm-container" class="mono empty-note">
-              Loading confusion matrix…
-            </div>
-
-            <div class="subblock">
-              <div class="subblock__label">
-                <span id="base-mistake-title">Highest-confidence baseline mistakes</span>
-              </div>
-              <div class="mistake-grid" id="base-mistake-grid" data-lenis-prevent></div>
-            </div>
-          </div>
-
-          <!-- RIGHT: HARDENED ERROR ATLAS -->
-          <div class="panel panel--hardened-atlas js-reveal">
-            <div class="panel__head">
-              <div>
-                <h3 class="panel__title"><i class="series-dot series-dot--hard"></i><span id="hard-atlas-title">HardenedCNN mistakes</span></h3>
-                <div class="mono panel__meta" id="hard-atlas-stats">Loading hardened atlas</div>
-              </div>
-              <span class="mono panel__count" id="hard-mistake-count">0 shown</span>
-            </div>
-
-            <div id="hard-cm-container" class="mono empty-note">
-              Loading confusion matrix…
-            </div>
-
-            <div class="subblock">
-              <div class="subblock__label">
-                <span id="hard-mistake-title">Highest-confidence hardened mistakes</span>
-              </div>
-              <div class="mistake-grid" id="hard-mistake-grid" data-lenis-prevent></div>
-            </div>
           </div>
         </div>
       </section>
     </main>
+
+    <nav class="mobile-workbench-nav" id="mobile-workbench-nav" aria-label="Quick workbench sections">
+      <button class="mobile-wb-btn is-active" type="button" data-wb-jump="draw">Draw</button>
+      <button class="mobile-wb-btn" type="button" data-wb-jump="xray">X-Ray</button>
+      <button class="mobile-wb-btn" type="button" data-wb-jump="umap">3D Map</button>
+      <button class="mobile-wb-btn" type="button" data-wb-jump="atlas">Mistakes</button>
+    </nav>
 
     <div
       class="sample-modal"
@@ -970,8 +985,10 @@
     <script src="./preprocess.js?v=fs1"></script>
     <script src="./xray-network.js?v=fs15"></script>
     <script src="./intro-tunnel.js?v=fs5"></script>
-    <script src="./umap-3d.js?v=fs8"></script>
-    <script src="./guided-tour.js?v=fs10"></script>
-    <script src="./app.js?v=fs35"></script>
+    <script src="./similarity-radar.js?v=fs2"></script>
+    <script src="./umap-3d.js?v=fs13"></script>
+    <script src="./ambient-specimens.js?v=fs3"></script>
+    <script src="./guided-tour.js?v=fs14"></script>
+    <script src="./app.js?v=fs46"></script>
   </body>
 </html>

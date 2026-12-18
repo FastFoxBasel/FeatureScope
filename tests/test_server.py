@@ -22,8 +22,8 @@ def test_api_health() -> None:
         assert data["backend"] == "fastapi-ort"
         assert data["models_loaded"]["digits"] is True
         assert data["models_loaded"]["fashion"] is True
-        assert data["umap_dense"]["digits"]["count"] == 3000
-        assert data["umap_dense"]["fashion"]["count"] == 3000
+        assert data["umap_dense"]["digits"]["count"] == 1000
+        assert data["umap_dense"]["fashion"]["count"] == 1000
 
 
 def test_api_infer_digits_and_fashion() -> None:
@@ -89,11 +89,15 @@ def test_api_umap_dense_sprites() -> None:
             meta_resp = client.get(f"/api/umap-sprites/{mode}/meta")
             assert meta_resp.status_code == 200
             meta = meta_resp.json()
-            assert meta["version"] == 2
-            assert meta["count"] == 3000
-            assert meta["per_class"] == 300
-            assert meta["cols"] == 60
-            assert meta["rows"] == 50
+            assert meta["version"] >= 2
+            assert meta["count"] == 1000
+            assert meta["per_class"] == 100
+            assert meta["cols"] == 40
+            assert meta["rows"] == 25
+            if meta["version"] >= 3:
+                assert meta["emb_dim"] == (64 if mode == "digits" else 256)
+                assert isinstance(meta.get("emb_i8_b64"), str) and len(meta["emb_i8_b64"]) > 1000
+                assert isinstance(meta.get("centroids_i8_b64"), str) and len(meta["centroids_i8_b64"]) > 100
 
             img_resp = client.get(f"/api/umap-sprites/{mode}/sheet.png")
             assert img_resp.status_code == 200

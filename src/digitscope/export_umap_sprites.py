@@ -13,10 +13,12 @@ Produces:
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 from pathlib import Path
 
 import numpy as np
+import onnxruntime as ort
 from PIL import Image
 
 from digitscope.data import get_mnist_loaders
@@ -183,6 +185,55 @@ def export_sprites_for_mode(
     return payload
 
 
+def _compute_quantized_embeddings(
+    mode: str,
+    raw_imgs_selected: np.ndarray,
+    true_labels_selected: np.ndarray,
+) -> tuple[int, str, str]:
+    """Run the exported GlassBox ONNX model on selected 28x28 uint8 images.
+
+    Returns ``(emb_dim, emb_i8_b64, centroids_i8_b64)`` where each row is an
+    L2-normalized embedding quantized to int8 ([-127, 127]).
+    """
+    onnx_name = "hardened_glassbox.onnx" if mode == "digits" else "fashion_glassbox.onnx"
+    onnx_path = WEB_MODELS / onnx_name
+    sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+
+    x = raw_imgs_selected.astype(np.float32) / 255.0
+    if mode == "digits":
+        # CRITICAL: Digits uses MNIST (x - 0.1307) / 0.3081; Fashion uses RAW [0.0, 1.0].
+        x = (x - 0.1307) / 0.3081
+    x = x[:, None, :, :]
+
+    chunks = []
+    batch = 256
+    for start in range(0, len(x), batch):
+        out = sess.run(["embedding"], {"input": x[start : start + batch]})[0]
+        chunks.append(out.astype(np.float32))
+    emb = np.concatenate(chunks, axis=0)
+    norms = np.linalg.norm(emb, axis=1, keepdims=True)
+    unit = emb / np.maximum(norms, 1e-8)
+
+    emb_dim = int(unit.shape[1])
+    emb_i8 = np.clip(np.round(unit * 127.0), -127, 127).astype(np.int8)
+
+    centroids = np.zeros((10, emb_dim), dtype=np.float32)
+    for cls in range(10):
+        mask = true_labels_selected == cls
+        if np.any(mask):
+            c = unit[mask].mean(axis=0)
+            c_norm = float(np.linalg.norm(c))
+            if c_norm > 1e-8:
+                centroids[cls] = c / c_norm
+    centroids_i8 = np.clip(np.round(centroids * 127.0), -127, 127).astype(np.int8)
+
+    return (
+        emb_dim,
+        base64.b64encode(emb_i8.tobytes()).decode("ascii"),
+        base64.b64encode(centroids_i8.tobytes()).decode("ascii"),
+    )
+
+
 def export_dense_sprites_for_mode(
     *,
     mode: str,
@@ -191,10 +242,10 @@ def export_dense_sprites_for_mode(
     out_png: Path,
     out_json: Path,
     raw_imgs: np.ndarray,
-    per_class: int = 300,
-    cols: int = 60,
+    per_class: int = 100,
+    cols: int = 40,
 ) -> dict:
-    """Export 3,000-image (300/class) GPU-ready 60x50 sprite sheet + columnar v2 JSON."""
+    """Export 1,000-image (100/class) GPU-ready 40x25 sprite sheet + columnar v2 JSON."""
     atlas_2d = json.loads(atlas_2d_path.read_text(encoding="utf-8"))
     umap_3d = json.loads(umap_3d_path.read_text(encoding="utf-8"))
 
@@ -251,18 +302,29 @@ def export_dense_sprites_for_mode(
         y3_list.append(round(float(y3[idx]), 3))
         z3_list.append(round(float(z3[idx]), 3))
 
+    selected_imgs = raw_imgs[selected_all]
+    selected_true = true_labels[selected_all]
+    emb_dim, emb_i8_b64, centroids_i8_b64 = _compute_quantized_embeddings(
+        mode=mode,
+        raw_imgs_selected=selected_imgs,
+        true_labels_selected=selected_true,
+    )
+
     out_png.parent.mkdir(parents=True, exist_ok=True)
     out_json.parent.mkdir(parents=True, exist_ok=True)
 
     Image.fromarray(sprite_grid, mode="L").save(out_png, format="PNG", optimize=True)
     payload = {
-        "version": 2,
+        "version": 3,
         "mode": mode,
         "per_class": per_class,
         "count": total,
         "cols": cols,
         "rows": rows,
         "tile_size": tile_size,
+        "emb_dim": emb_dim,
+        "emb_i8_b64": emb_i8_b64,
+        "centroids_i8_b64": centroids_i8_b64,
         "idx": idx_list,
         "t": t_list,
         "p": p_list,
