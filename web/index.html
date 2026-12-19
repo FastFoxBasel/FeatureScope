@@ -10,7 +10,7 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css?v=fs43" />
+    <link rel="stylesheet" href="./styles.css?v=fs44" />
   </head>
   <body class="intro-active">
     <!-- Living Ambient Specimen Background + Foreground Pickup Layer -->
@@ -41,14 +41,14 @@
       <div class="topbar__inner">
         <div class="topbar__left">
           <a class="brand" href="#hero" data-scroll-to="#hero">
-            <svg class="brand__mark" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-              <rect x="2" y="2" width="3.5" height="3.5" rx="0.75" fill="currentColor" opacity="0.35" />
+            <svg class="brand__mark" width="28" height="28" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <rect x="2" y="2" width="3.5" height="3.5" rx="0.75" fill="currentColor" opacity="0.4" />
               <rect x="7.25" y="2" width="3.5" height="3.5" rx="0.75" fill="currentColor" />
               <rect x="12.5" y="2" width="3.5" height="3.5" rx="0.75" fill="currentColor" />
               <rect x="2" y="7.25" width="3.5" height="3.5" rx="0.75" fill="currentColor" />
               <rect x="7.25" y="7.25" width="3.5" height="3.5" rx="0.75" fill="var(--accent)" />
-              <rect x="12.5" y="7.25" width="3.5" height="3.5" rx="0.75" fill="currentColor" opacity="0.35" />
-              <rect x="2" y="12.5" width="3.5" height="3.5" rx="0.75" fill="currentColor" opacity="0.35" />
+              <rect x="12.5" y="7.25" width="3.5" height="3.5" rx="0.75" fill="currentColor" opacity="0.4" />
+              <rect x="2" y="12.5" width="3.5" height="3.5" rx="0.75" fill="currentColor" opacity="0.4" />
               <rect x="7.25" y="12.5" width="3.5" height="3.5" rx="0.75" fill="currentColor" />
               <rect x="12.5" y="12.5" width="3.5" height="3.5" rx="0.75" fill="currentColor" />
             </svg>
@@ -97,11 +97,9 @@
           <a href="#lab" data-scroll-to="#lab">Studio</a>
           <a href="#xray-panel" data-scroll-to="#xray-panel">Layer X-ray</a>
           <a href="#atlas" data-scroll-to="#atlas">Error atlas</a>
-          <a href="./benchmark.html" id="nav-benchmark-link">Benchmark (Digits)</a>
           <button class="topbar__btn" id="start-tour-btn" type="button">Guided tour</button>
           <button class="topbar__btn" id="replay-intro-btn" type="button">Replay intro</button>
           <button class="topbar__btn" id="open-server-modal-btn" type="button">Backend server</button>
-          <button class="topbar__btn" id="ambient-motion-btn" type="button" aria-pressed="true" title="Pause or resume floating background specimens">Bg: Live</button>
         </nav>
 
         <button
@@ -147,7 +145,7 @@
           aria-label="Configure inference backend"
         >
           <span class="status-readout__dot" aria-hidden="true"></span>
-          <span id="model-status-text">Loading models</span>
+          <span id="model-status-text">Connecting Render…</span>
         </div>
       </div>
     </header>
@@ -160,10 +158,6 @@
             <div class="tour-card__badges">
               <span class="tour-step-pill mono" id="tour-step-pill">01 / 05</span>
               <span class="tour-mode-pill mono" id="tour-mode-pill">Digits · MNIST</span>
-              <div class="seg-toggle seg-toggle--xs complexity-toggle" role="group" aria-label="Explanation detail level">
-                <button class="seg-toggle__btn is-active" type="button" data-complexity="beginner" aria-pressed="true">Simple</button>
-                <button class="seg-toggle__btn" type="button" data-complexity="technical" aria-pressed="false">Technical</button>
-              </div>
             </div>
             <div class="tour-progress" id="tour-progress" role="tablist" aria-label="Presentation steps"></div>
           </div>
@@ -225,10 +219,6 @@
                   </button>
                 </div>
               </div>
-              <div class="seg-toggle seg-toggle--xs complexity-toggle" role="group" aria-label="Label style">
-                <button class="seg-toggle__btn is-active" type="button" data-complexity="beginner" aria-pressed="true">Simple</button>
-                <button class="seg-toggle__btn" type="button" data-complexity="technical" aria-pressed="false">Technical</button>
-              </div>
             </div>
 
             <div class="panel__head panel__head--compact" id="canvas-panel-head">
@@ -258,6 +248,7 @@
               <div class="canvas-input-legend mono" id="canvas-input-legend">
                 <span><kbd class="kbd kbd--xs">LMB</kbd> Draw</span>
                 <span><kbd class="kbd kbd--xs">RMB</kbd> Erase</span>
+                <span><kbd class="kbd kbd--xs">Ctrl+Z</kbd> Undo</span>
               </div>
             </div>
 
@@ -693,13 +684,9 @@
                 <!-- Multi-Item Live UMAP Projection -->
                 <div class="subblock xray-umap-col" id="umap-block">
                   <div class="subblock__label umap-header">
-                    <span id="umap-title">10,000-digit UMAP projection</span>
+                    <span id="umap-title">Top-3 AI memory map</span>
                     <div class="umap-header__right">
                       <span class="mono" id="umap-coords">—</span>
-                      <div class="seg-toggle seg-toggle--xs" id="umap-scope-toggle" role="group" aria-label="Visible UMAP classes">
-                        <button class="seg-toggle__btn is-active" type="button" data-umap-scope="top3" aria-pressed="true" title="Show only the 3 most probable classes for the current prediction">Top 3</button>
-                        <button class="seg-toggle__btn" type="button" data-umap-scope="all" aria-pressed="false" title="Show all 10 classes">All 10</button>
-                      </div>
                       <div class="seg-toggle seg-toggle--xs" id="umap-repr-toggle" role="group" aria-label="UMAP representation">
                         <button class="seg-toggle__btn is-active" type="button" data-umap-repr="images" aria-pressed="true">Images</button>
                         <button class="seg-toggle__btn" type="button" data-umap-repr="dots" aria-pressed="false">Dots</button>
@@ -715,25 +702,25 @@
                         aria-pressed="true"
                         title="Draw lines to the closest real images in true high-D embedding space"
                       >Tethers</button>
-                      <button
-                        class="umap-fullscreen-btn"
-                        id="umap-fullscreen-btn"
-                        type="button"
-                        aria-label="Open full screen UMAP projection"
-                        aria-pressed="false"
-                        title="Toggle full screen UMAP projection"
-                      >
-                        <svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <polyline points="15 3 21 3 21 9" />
-                          <polyline points="9 21 3 21 3 15" />
-                          <line x1="21" y1="3" x2="14" y2="10" />
-                          <line x1="3" y1="21" x2="10" y2="14" />
-                        </svg>
-                        <span>Full screen</span>
-                      </button>
                     </div>
                   </div>
                   <div class="umap-wrap">
+                    <button
+                      class="umap-fullscreen-btn"
+                      id="umap-fullscreen-btn"
+                      type="button"
+                      aria-label="Open full screen UMAP projection"
+                      aria-pressed="false"
+                      title="Toggle full screen UMAP projection"
+                    >
+                      <svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="15 3 21 3 21 9" />
+                        <polyline points="9 21 3 21 3 15" />
+                        <line x1="21" y1="3" x2="14" y2="10" />
+                        <line x1="3" y1="21" x2="10" y2="14" />
+                      </svg>
+                      <span>Full screen</span>
+                    </button>
                     <div id="umap-2d-stage" class="umap-2d-stage" hidden data-lenis-prevent>
                       <canvas id="umap-canvas" width="880" height="550"></canvas>
                       <div class="umap-3d-controls">
@@ -957,7 +944,7 @@
             class="server-modal__input mono"
             id="server-url-input"
             type="url"
-            placeholder="https://your-api.onrender.com or http://localhost:8000"
+            placeholder="https://featurescope.onrender.com"
             autocomplete="off"
             spellcheck="false"
           />
@@ -973,7 +960,7 @@
     <footer class="footer">
       <div class="footer__inner">
         <span>FeatureScope — Browser-native PyTorch to ONNX CNN bench</span>
-        <span class="mono" id="footer-engine-badge">Client-side WASM · Zero servers</span>
+        <span class="mono" id="footer-engine-badge">Render FastAPI Server · Native ONNX + WASM fallback</span>
       </div>
     </footer>
 
@@ -983,12 +970,12 @@
     <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.20/dist/lenis.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
     <script src="./preprocess.js?v=fs1"></script>
-    <script src="./xray-network.js?v=fs15"></script>
+    <script src="./xray-network.js?v=fs16"></script>
     <script src="./intro-tunnel.js?v=fs5"></script>
     <script src="./similarity-radar.js?v=fs2"></script>
-    <script src="./umap-3d.js?v=fs13"></script>
-    <script src="./ambient-specimens.js?v=fs3"></script>
+    <script src="./umap-3d.js?v=fs15"></script>
+    <script src="./ambient-specimens.js?v=fs5"></script>
     <script src="./guided-tour.js?v=fs14"></script>
-    <script src="./app.js?v=fs46"></script>
+    <script src="./app.js?v=fs51"></script>
   </body>
 </html>

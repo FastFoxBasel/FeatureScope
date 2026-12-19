@@ -573,32 +573,13 @@ const nnGraph =
 
 let lastUmapPoints = [];
 let lastUmapActiveIdx = 0;
-let umapFocusMode = "top3"; // "top3" | "all" | "custom"
-let umapFocusedClasses = new Set();
+let lastTop3Classes = [0, 1, 2];
 let umapShowTethers = true;
 let lastHighDSim = null;
 let ambientEngine = null;
 
 const umapLegendEl = document.getElementById("umap-legend");
 function buildUmapLegend() {
-  if (!umapLegendEl) return;
-  umapLegendEl.innerHTML = "";
-  CLASS_COLORS.forEach((col, d) => {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "umap-chip umap-chip--filter";
-    chip.dataset.cls = String(d);
-    chip.title = `Click to isolate ${getClassName(d)} (click again to clear)`;
-    chip.innerHTML = `<i style="background:${col}"></i>${getClassName(d)}`;
-    chip.addEventListener("click", () => {
-      toggleUmapClassFocus(d);
-    });
-    umapLegendEl.appendChild(chip);
-  });
-  const errChip = document.createElement("span");
-  errChip.className = "umap-chip";
-  errChip.innerHTML = `<i style="background:#e5484d"></i>Mistakes`;
-  umapLegendEl.appendChild(errChip);
   syncUmapLegendFocusUi();
 }
 buildUmapLegend();
@@ -618,7 +599,10 @@ const apiState = {
   connected: false,
   health: null,
   checked: false,
+  waking: false,
+  optedOutWasm: false,
   probePromise: null,
+  wakePromise: null,
   lastMs: null,
 };
 
@@ -626,9 +610,18 @@ function normalizeApiBaseUrl(raw) {
   return String(raw || "").trim().replace(/\/+$/, "");
 }
 
+function isRenderApiTarget(baseUrl) {
+  const host = (window.location && window.location.hostname) || "";
+  if (!baseUrl) return host === "featurescope.onrender.com";
+  return baseUrl.indexOf("featurescope.onrender.com") !== -1;
+}
+
 function isApiOptedOutToWasm() {
+  if (apiState.optedOutWasm) return true;
   try {
-    return localStorage.getItem(API_STORAGE_KEY) === "wasm";
+    const params = new URLSearchParams(window.location.search || "");
+    const q = normalizeApiBaseUrl(params.get("api") || "");
+    return q === "wasm" || q === "off";
   } catch (_) {
     return false;
   }
@@ -641,16 +634,20 @@ function resolveInitialApiUrl() {
     if (fromQuery !== null) {
       const cleaned = normalizeApiBaseUrl(fromQuery);
       if (!cleaned || cleaned === "wasm" || cleaned === "off" || cleaned === "local") {
-        localStorage.setItem(API_STORAGE_KEY, "wasm");
+        apiState.optedOutWasm = true;
         return "";
       }
       localStorage.setItem(API_STORAGE_KEY, cleaned);
       return cleaned;
     }
     const stored = localStorage.getItem(API_STORAGE_KEY);
-    if (stored === "wasm") return "";
-    const fromStorage = normalizeApiBaseUrl(stored);
-    if (fromStorage) return fromStorage;
+    // Clear legacy persisted "wasm" opt-out so Render is always the default when opened
+    if (stored === "wasm") {
+      localStorage.removeItem(API_STORAGE_KEY);
+    } else {
+      const fromStorage = normalizeApiBaseUrl(stored);
+      if (fromStorage) return fromStorage;
+    }
   } catch (_) {
     // ignore storage errors
   }
@@ -658,13 +655,67 @@ function resolveInitialApiUrl() {
     return normalizeApiBaseUrl(window.FEATURESCOPE_API_URL);
   }
   const host = (window.location && window.location.hostname) || "";
-  if (host === "localhost" || host === "127.0.0.1" || host === "") {
-    return "";
-  }
   if (host === "featurescope.onrender.com") {
     return "";
   }
   return DEFAULT_API_URL;
+}
+
+async function fetchHealthOnce(targetUrl, timeoutMs) {
+  const healthEndpoint = targetUrl ? `${targetUrl}/api/health` : "./api/health";
+  const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(healthEndpoint, {
+      method: "GET",
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data || data.status !== "ok") return null;
+    return data;
+  } catch (_) {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function startBackgroundRenderWake(targetUrl) {
+  if (apiState.connected || apiState.wakePromise || isApiOptedOutToWasm()) return;
+  const wakeTarget = targetUrl !== undefined ? targetUrl : DEFAULT_API_URL;
+  apiState.waking = true;
+  updateStatusIndicator();
+
+  apiState.wakePromise = (async () => {
+    try {
+      // Allow Render free tier up to ~55s to finish cold-starting without blocking the UI
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (apiState.connected || isApiOptedOutToWasm()) return false;
+        const data = await fetchHealthOnce(wakeTarget, 28000);
+        if (data && !isApiOptedOutToWasm()) {
+          apiState.baseUrl = wakeTarget;
+          apiState.connected = true;
+          apiState.health = data;
+          apiState.checked = true;
+          apiState.waking = false;
+          updateStatusIndicator();
+          refreshServerModalReadout();
+          if (hasInk) scheduleInference(true);
+          return true;
+        }
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 2500));
+        }
+      }
+      return false;
+    } finally {
+      apiState.waking = false;
+      apiState.wakePromise = null;
+      updateStatusIndicator();
+      refreshServerModalReadout();
+    }
+  })();
 }
 
 function float32ToBase64(f32) {
@@ -693,53 +744,56 @@ async function probeBackendApi(explicitUrl = null) {
     apiState.checked = true;
     apiState.connected = false;
     apiState.health = null;
+    apiState.waking = false;
     return false;
   }
   if (explicitUrl === null && apiState.probePromise) return apiState.probePromise;
+
+  const host = (window.location && window.location.hostname) || "";
+  const isLocalHost = host === "localhost" || host === "127.0.0.1";
   const targetUrl =
-    explicitUrl !== null ? normalizeApiBaseUrl(explicitUrl) : normalizeApiBaseUrl(apiState.baseUrl || resolveInitialApiUrl());
+    explicitUrl !== null
+      ? normalizeApiBaseUrl(explicitUrl)
+      : normalizeApiBaseUrl(apiState.baseUrl || resolveInitialApiUrl());
 
-  if (window.location.protocol === "file:" && !targetUrl) {
-    apiState.checked = true;
-    apiState.connected = false;
-    apiState.health = null;
-    return false;
-  }
-
-  const timeoutMs = explicitUrl !== null ? 8000 : 2000;
+  const timeoutMs = explicitUrl !== null ? 15000 : 4500;
 
   const runProbe = (async () => {
-    const healthEndpoint = targetUrl ? `${targetUrl}/api/health` : "./api/health";
-    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
     try {
-      const res = await fetch(healthEndpoint, {
-        method: "GET",
-        signal: ctrl ? ctrl.signal : undefined,
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      if (!data || data.status !== "ok") throw new Error("Unexpected /api/health payload");
-      apiState.baseUrl = targetUrl;
-      apiState.connected = true;
-      apiState.health = data;
-      apiState.checked = true;
-      return true;
-    } catch (_) {
-      if (explicitUrl !== null) {
-        apiState.connected = false;
-        apiState.health = null;
-      } else if (!targetUrl) {
-        apiState.connected = false;
-        apiState.health = null;
-      } else {
-        apiState.connected = false;
-        apiState.health = null;
+      // On localhost, briefly check local uvicorn first; otherwise connect straight to Render default
+      if (explicitUrl === null && isLocalHost && targetUrl === DEFAULT_API_URL) {
+        const localData = await fetchHealthOnce("", 700);
+        if (localData) {
+          apiState.baseUrl = "";
+          apiState.connected = true;
+          apiState.health = localData;
+          apiState.checked = true;
+          apiState.waking = false;
+          return true;
+        }
       }
+
+      const data = await fetchHealthOnce(targetUrl, timeoutMs);
+      if (data) {
+        apiState.baseUrl = targetUrl;
+        apiState.connected = true;
+        apiState.health = data;
+        apiState.checked = true;
+        apiState.waking = false;
+        return true;
+      }
+
+      apiState.connected = false;
+      apiState.health = null;
       apiState.checked = true;
+
+      // If Render default is cold-starting (>4.5s), continue waking it in the background while WASM serves immediately
+      if (explicitUrl === null && isRenderApiTarget(targetUrl)) {
+        apiState.baseUrl = targetUrl;
+        startBackgroundRenderWake(targetUrl);
+      }
       return false;
     } finally {
-      if (timer) clearTimeout(timer);
       apiState.probePromise = null;
     }
   })();
@@ -834,21 +888,28 @@ function updateStatusIndicator() {
   }
 
   if (apiState.connected) {
+    const isRender = isRenderApiTarget(apiState.baseUrl);
     statusPillEl.classList.add("is-ready");
-    statusTextEl.textContent = `${c.datasetShort} ready · FastAPI`;
+    statusTextEl.textContent = `${c.datasetShort} ready · ${isRender ? "Render" : "FastAPI"}`;
     if (footerEngineBadgeEl) {
-      footerEngineBadgeEl.textContent = "FastAPI Server · Native ONNX + WASM fallback";
+      footerEngineBadgeEl.textContent = isRender
+        ? "Render FastAPI Server · Native ONNX + WASM fallback"
+        : "FastAPI Server · Native ONNX + WASM fallback";
     }
     return;
   }
 
   if (footerEngineBadgeEl) {
-    footerEngineBadgeEl.textContent = "Client-side WASM · Zero servers";
+    footerEngineBadgeEl.textContent = apiState.waking
+      ? "Waking Render server… · Browser WASM active"
+      : "Client-side WASM · Zero servers";
   }
 
   if (st.baseSession && st.hardSession) {
     statusPillEl.classList.add("is-ready");
-    statusTextEl.textContent = `${c.datasetShort} ready · WASM`;
+    statusTextEl.textContent = apiState.waking
+      ? `${c.datasetShort} · Waking Render`
+      : `${c.datasetShort} ready · WASM`;
   } else if (st.baseSession) {
     statusPillEl.classList.add("is-ready");
     statusTextEl.textContent = `${c.datasetShort} baseline ready`;
@@ -1143,7 +1204,55 @@ function stopAutoPlay() {
   }
 }
 
-function clearAll() {
+// Canvas Undo Stack (Ctrl+Z / Cmd+Z)
+const MAX_CANVAS_UNDO = 30;
+const canvasUndoStack = [];
+
+function pushCanvasUndoState() {
+  if (!drawCanvas || !drawCtx) return;
+  try {
+    const imageData = drawCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
+    canvasUndoStack.push({
+      imageData,
+      hasInk,
+      sampleMetaText: sampleMetaEl ? sampleMetaEl.textContent : "",
+    });
+    if (canvasUndoStack.length > MAX_CANVAS_UNDO) {
+      canvasUndoStack.shift();
+    }
+  } catch (_) {
+    // Ignore getImageData errors
+  }
+}
+
+function undoCanvasEdit() {
+  if (canvasUndoStack.length === 0 || !drawCanvas || !drawCtx) return false;
+  const prev = canvasUndoStack.pop();
+  stopAutoPlay();
+  drawCtx.putImageData(prev.imageData, 0, 0);
+  hasInk = Boolean(prev.hasInk);
+  if (sampleMetaEl) sampleMetaEl.textContent = prev.sampleMetaText || "";
+
+  if (!hasInk) {
+    overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+    segmentedItems = [];
+    activeItemIdx = 0;
+    lastBatchResult = null;
+    canvasHintEl.classList.remove("is-hidden");
+    segCountEl.textContent = `0 ${cfg().itemPlural}`;
+    segStripEl.innerHTML = '<span class="empty-note mono">Draw above to segment</span>';
+    resetReadouts();
+  } else {
+    canvasHintEl.classList.add("is-hidden");
+    scheduleInference(true);
+  }
+  return true;
+}
+
+function clearAll({ recordUndo = false } = {}) {
+  if (recordUndo && hasInk) {
+    pushCanvasUndoState();
+  }
   stopAutoPlay();
   drawCtx.fillStyle = "#000000";
   drawCtx.fillRect(0, 0, drawCanvas.width, drawCanvas.height);
@@ -2138,35 +2247,44 @@ function getActiveUmapPoint(points = lastUmapPoints, activeIdx = lastUmapActiveI
   return points && points.length ? points[activeIdx] || points[0] : null;
 }
 
-function getEffectiveFocusedClasses(points = lastUmapPoints, activeIdx = lastUmapActiveIdx) {
-  if (umapFocusMode === "all") return null;
-  if (umapFocusMode === "top3") {
-    const pt = getActiveUmapPoint(points, activeIdx);
-    if (pt && Array.isArray(pt.top3ProbClasses) && pt.top3ProbClasses.length) {
-      return new Set(pt.top3ProbClasses);
-    }
-    return null;
+function getEffectiveTop3List(points = lastUmapPoints, activeIdx = lastUmapActiveIdx) {
+  const pt = getActiveUmapPoint(points, activeIdx);
+  if (pt && Array.isArray(pt.top3ProbClasses) && pt.top3ProbClasses.length) {
+    lastTop3Classes = pt.top3ProbClasses.slice(0, 3);
+    return lastTop3Classes;
   }
-  return umapFocusedClasses.size > 0 ? umapFocusedClasses : null;
+  return lastTop3Classes;
+}
+
+function getEffectiveFocusedClasses(points = lastUmapPoints, activeIdx = lastUmapActiveIdx) {
+  return new Set(getEffectiveTop3List(points, activeIdx));
 }
 
 function syncUmapLegendFocusUi() {
-  if (!umapLegendEl) return;
-  const eff = getEffectiveFocusedClasses();
-  umapLegendEl.querySelectorAll(".umap-chip--filter").forEach((btn) => {
-    const cls = Number(btn.dataset.cls);
-    const isFocused = Boolean(eff && eff.has(cls));
-    const isDimmed = Boolean(eff && !eff.has(cls));
-    btn.classList.toggle("is-focused", isFocused);
-    btn.classList.toggle("is-dimmed", isDimmed);
-    btn.setAttribute("aria-pressed", String(isFocused));
-  });
-  document.querySelectorAll("#umap-scope-toggle .seg-toggle__btn").forEach((btn) => {
-    const scope = btn.dataset.umapScope;
-    const active = scope === umapFocusMode;
-    btn.classList.toggle("is-active", active);
-    btn.setAttribute("aria-pressed", String(active));
-  });
+  if (umapLegendEl) {
+    const top3 = getEffectiveTop3List();
+    const activePt = getActiveUmapPoint();
+    const probs = activePt && activePt.probs ? activePt.probs : null;
+    umapLegendEl.innerHTML = "";
+    top3.forEach((cls) => {
+      const col = CLASS_COLORS[cls] || "#47a8ff";
+      const chip = document.createElement("span");
+      chip.className = "umap-chip is-focused";
+      const prob = probs && typeof probs[cls] === "number" ? probs[cls] : null;
+      const pctStr =
+        prob !== null
+          ? prob * 100 >= 1 || prob === 0
+            ? ` · ${Math.round(prob * 100)}%`
+            : ` · ${(prob * 100).toFixed(1)}%`
+          : "";
+      chip.innerHTML = `<i style="background:${col}"></i>${getClassName(cls)}${pctStr}`;
+      umapLegendEl.appendChild(chip);
+    });
+    const errChip = document.createElement("span");
+    errChip.className = "umap-chip";
+    errChip.innerHTML = `<i style="background:#e5484d"></i>Mistakes`;
+    umapLegendEl.appendChild(errChip);
+  }
   const tethersBtn = document.getElementById("umap-tethers-btn");
   if (tethersBtn) {
     tethersBtn.classList.toggle("is-active", umapShowTethers);
@@ -2185,25 +2303,6 @@ function applyUmapFocusToViewers() {
   if (umapViewMode === "2d") {
     renderUmapPoints(lastUmapPoints, lastUmapActiveIdx);
   }
-}
-
-function toggleUmapClassFocus(cls) {
-  if (umapFocusMode === "top3" || umapFocusMode === "all") {
-    umapFocusMode = "custom";
-    umapFocusedClasses = new Set([cls]);
-  } else {
-    if (umapFocusedClasses.has(cls)) {
-      umapFocusedClasses.delete(cls);
-      if (umapFocusedClasses.size === 0) umapFocusMode = "top3";
-    } else {
-      umapFocusedClasses.add(cls);
-      if (umapFocusedClasses.size >= 10) {
-        umapFocusedClasses.clear();
-        umapFocusMode = "all";
-      }
-    }
-  }
-  applyUmapFocusToViewers();
 }
 
 function computeAndSyncHighDSim(points, activeIdx) {
@@ -2329,13 +2428,14 @@ function iterateUmapSpriteMeta(meta, cb) {
   if (Array.isArray(meta.items)) {
     for (let i = 0; i < meta.items.length; i++) {
       const it = meta.items[i];
-      cb(it.x2, it.y2, it.col, it.row, it.t, it.p);
+      cb(it.x2, it.y2, it.col, it.row, it.t, it.p, typeof it.z3 === "number" ? it.z3 : 0);
     }
     return;
   }
   const n = getDenseSpriteCount(meta);
+  const zArr = meta.z3 || null;
   for (let i = 0; i < n; i++) {
-    cb(meta.x2[i], meta.y2[i], meta.col[i], meta.row[i], meta.t[i], meta.p[i]);
+    cb(meta.x2[i], meta.y2[i], meta.col[i], meta.row[i], meta.t[i], meta.p[i], zArr ? zArr[i] : 0);
   }
 }
 
@@ -2484,13 +2584,19 @@ async function syncUmap3dDataset(mode = activeMode) {
       viewer.setSpriteData({ meta: st.umapDenseMeta, image: st.umapDenseImg });
     }
     lastUmapPoints = projectLivePoints3d(lastUmapPoints, mode);
-    const live3d = lastUmapPoints.map((pt) => ({
-      ...pt,
-      x: typeof pt.x3 === "number" ? pt.x3 : pt.x,
-      y: typeof pt.y3 === "number" ? pt.y3 : pt.y,
-      z: typeof pt.z3 === "number" ? pt.z3 : undefined,
-    }));
-    viewer.setLivePoints(live3d, lastUmapActiveIdx);
+    const activePt3d = getActiveUmapPoint(lastUmapPoints, lastUmapActiveIdx);
+    const live3d = activePt3d
+      ? [
+          {
+            ...activePt3d,
+            origIdx: lastUmapActiveIdx,
+            x: typeof activePt3d.x3 === "number" ? activePt3d.x3 : activePt3d.x,
+            y: typeof activePt3d.y3 === "number" ? activePt3d.y3 : activePt3d.y,
+            z: typeof activePt3d.z3 === "number" ? activePt3d.z3 : undefined,
+          },
+        ]
+      : [];
+    viewer.setLivePoints(live3d, 0);
     viewer.resize();
     requestAnimationFrame(() => {
       if (umapViewMode === "3d" && umap3dViewer) umap3dViewer.resize();
@@ -2512,8 +2618,8 @@ function updateUmap2dStatus() {
   const focusTag = eff ? (eff.size === 3 ? "Top 3 classes · " : `${eff.size} classes · `) : "";
   const base =
     umapDisplayMode === "images"
-      ? `2D · ${focusTag}${imgCount.toLocaleString()} images · Drag to pan · Scroll to zoom`
-      : `2D · ${focusTag}${st.atlasData ? (eff ? Math.round((st.atlasData.count / 10) * eff.size) : st.atlasData.count).toLocaleString() : "10,000"} pts · Drag to pan · Scroll to zoom`;
+      ? `2D depth · ${focusTag}${imgCount.toLocaleString()} images · Scroll to zoom deeper`
+      : `2D depth · ${focusTag}${st.atlasData ? (eff ? Math.round((st.atlasData.count / 10) * eff.size) : st.atlasData.count).toLocaleString() : "10,000"} pts · Scroll to zoom deeper`;
   el.textContent = Math.abs(umap2dCam.zoom - 1) > 0.05 ? `${base} · ${umap2dCam.zoom.toFixed(1)}×` : base;
 }
 
@@ -2593,16 +2699,6 @@ async function setUmapViewMode(dim) {
   window.dispatchEvent(new CustomEvent("featurescope:umapdimchange", { detail: { dim: next } }));
 }
 
-document.querySelectorAll("#umap-scope-toggle .seg-toggle__btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const scope = btn.dataset.umapScope;
-    if (!scope) return;
-    umapFocusMode = scope === "all" ? "all" : "top3";
-    umapFocusedClasses.clear();
-    applyUmapFocusToViewers();
-  });
-});
-
 document.getElementById("umap-tethers-btn")?.addEventListener("click", () => {
   umapShowTethers = !umapShowTethers;
   syncUmapLegendFocusUi();
@@ -2631,7 +2727,7 @@ document.querySelectorAll("#umap-dim-toggle .seg-toggle__btn").forEach((btn) => 
 
 function zoomUmap2dBy(factor) {
   const prevZoom = umap2dCam.zoom;
-  const nextZoom = Math.max(0.75, Math.min(14.0, prevZoom * factor));
+  const nextZoom = Math.max(0.75, Math.min(20.0, prevZoom * factor));
   if (Math.abs(nextZoom - prevZoom) < 1e-5) return;
   const ratio = nextZoom / prevZoom;
   umap2dCam.panX *= ratio;
@@ -2673,6 +2769,27 @@ document.getElementById("umap-3d-reset-btn")?.addEventListener("click", () => {
   const viewer = initUmap3dViewer();
   if (viewer) viewer.resetView();
 });
+
+// Safe native Fullscreen helper with timeout fallback (handles webviews where requestFullscreen never settles)
+async function requestNativeFullscreenSafe(el, timeoutMs = 400) {
+  if (!el || document.fullscreenEnabled === false) return false;
+  const reqFs = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+  if (typeof reqFs !== "function") return false;
+  try {
+    await Promise.race([
+      Promise.resolve(reqFs.call(el)),
+      new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+  } catch {
+    return false;
+  }
+  const activeFs =
+    document.fullscreenElement ||
+    document.webkitFullscreenElement ||
+    document.msFullscreenElement ||
+    null;
+  return activeFs === el;
+}
 
 // Clean DOM portal helper for CSS full-viewport fullscreen (escapes ancestor backdrop-filter / transform traps)
 const fsPortalHomes = new WeakMap();
@@ -2752,15 +2869,12 @@ if (umapBlockEl && umapFullscreenBtn) {
   };
 
   const enterUmapFullscreen = async () => {
-    const reqFs = umapBlockEl.requestFullscreen || umapBlockEl.webkitRequestFullscreen;
-    if (!document.body.classList.contains("tour-active") && typeof reqFs === "function") {
-      try {
-        await reqFs.call(umapBlockEl);
+    if (!document.body.classList.contains("tour-active")) {
+      const enteredNative = await requestNativeFullscreenSafe(umapBlockEl);
+      if (enteredNative) {
         cssFallbackUmapFullscreen = false;
         syncUmapFullscreenState();
         return;
-      } catch {
-        // Fallback to CSS fixed full-viewport mode when native fullscreen is blocked (e.g. iOS Safari)
       }
     }
     cssFallbackUmapFullscreen = true;
@@ -2842,8 +2956,53 @@ function ensureUmapResizeObserver(wrapEl) {
   ro.observe(wrapEl);
 }
 
-function mapUmapBase(x, y, width, height, atlasData) {
-  const b = atlasData.bounds;
+function compute2dFocusedBounds(atlasData, focusedSet, denseMeta, points) {
+  if (!atlasData || !focusedSet || focusedSet.size === 0) return atlasData ? atlasData.bounds : null;
+  const xs = [];
+  const ys = [];
+  if (denseMeta) {
+    iterateUmapSpriteMeta(denseMeta, (x2, y2, _c, _r, t) => {
+      if (focusedSet.has(t)) {
+        xs.push(x2);
+        ys.push(y2);
+      }
+    });
+  } else {
+    const count = atlasData.count || 0;
+    for (let i = 0; i < count; i++) {
+      if (focusedSet.has(atlasData.true[i])) {
+        xs.push(atlasData.x[i]);
+        ys.push(atlasData.y[i]);
+      }
+    }
+  }
+  if (xs.length < 6) return atlasData.bounds;
+  xs.sort((a, b) => a - b);
+  ys.sort((a, b) => a - b);
+  const loIdx = Math.max(0, Math.floor((xs.length - 1) * 0.03));
+  const hiIdx = Math.min(xs.length - 1, Math.ceil((xs.length - 1) * 0.97));
+  let xmin = xs[loIdx];
+  let xmax = xs[hiIdx];
+  let ymin = ys[loIdx];
+  let ymax = ys[hiIdx];
+  if (Array.isArray(points)) {
+    for (let i = 0; i < points.length; i++) {
+      const pt = points[i];
+      if (typeof pt.x === "number" && typeof pt.y === "number") {
+        if (pt.x < xmin) xmin = pt.x;
+        if (pt.x > xmax) xmax = pt.x;
+        if (pt.y < ymin) ymin = pt.y;
+        if (pt.y > ymax) ymax = pt.y;
+      }
+    }
+  }
+  const padX = Math.max(0.25, (xmax - xmin) * 0.12);
+  const padY = Math.max(0.25, (ymax - ymin) * 0.12);
+  return { xmin: xmin - padX, xmax: xmax + padX, ymin: ymin - padY, ymax: ymax + padY };
+}
+
+function mapUmapBase(x, y, width, height, atlasData, customBounds = null) {
+  const b = customBounds || atlasData.bounds;
   const pad = 22;
   const nx = (x - b.xmin) / Math.max(1e-4, b.xmax - b.xmin);
   const ny = (y - b.ymin) / Math.max(1e-4, b.ymax - b.ymin);
@@ -2862,34 +3021,68 @@ function applyUmap2dCam(bx, by, width, height) {
   };
 }
 
-function mapUmapToCanvas(x, y, width, height, atlasData) {
-  const { bx, by, clamped } = mapUmapBase(x, y, width, height, atlasData);
+function mapUmapToCanvas(x, y, width, height, atlasData, customBounds = null) {
+  const { bx, by, clamped } = mapUmapBase(x, y, width, height, atlasData, customBounds);
   const { cx, cy } = applyUmap2dCam(bx, by, width, height);
   return { cx, cy, clamped };
 }
 
-function buildUmap2dBuckets(atlasData) {
+function compute2dZRange(atlasData, focusedSet, denseMeta, umap3dData) {
+  const zs = [];
+  if (denseMeta && (denseMeta.z3 || Array.isArray(denseMeta.items))) {
+    iterateUmapSpriteMeta(denseMeta, (_x2, _y2, _c, _r, t, _p, z3) => {
+      if (!focusedSet || focusedSet.has(t)) {
+        if (typeof z3 === "number" && Number.isFinite(z3)) zs.push(z3);
+      }
+    });
+  } else if (atlasData && umap3dData && umap3dData.z) {
+    const count = Math.min(atlasData.count || 0, umap3dData.z.length);
+    for (let i = 0; i < count; i++) {
+      if (!focusedSet || focusedSet.has(atlasData.true[i])) {
+        zs.push(umap3dData.z[i]);
+      }
+    }
+  }
+  if (zs.length < 6) {
+    return { zMin: -1, zMax: 1, invSpan: 0.5 };
+  }
+  zs.sort((a, b) => a - b);
+  const lo = zs[Math.max(0, Math.floor((zs.length - 1) * 0.03))];
+  const hi = zs[Math.min(zs.length - 1, Math.ceil((zs.length - 1) * 0.97))];
+  const span = Math.max(1e-4, hi - lo);
+  return { zMin: lo, zMax: hi, invSpan: 1.0 / span };
+}
+
+function buildUmap2dBuckets(atlasData, umap3dData = null) {
   if (!atlasData) return null;
   const correct = Array.from({ length: 10 }, () => []);
+  const correctZ = Array.from({ length: 10 }, () => []);
   const mistakesByClass = Array.from({ length: 10 }, () => []);
+  const mistakesByClassZ = Array.from({ length: 10 }, () => []);
   const mistakes = [];
   const sumX = new Float64Array(10);
   const sumY = new Float64Array(10);
   const counts = new Int32Array(10);
+  const zArr = umap3dData && umap3dData.z ? umap3dData.z : null;
 
   for (let i = 0; i < atlasData.count; i++) {
     const t = atlasData.true[i];
     const p = atlasData.pred[i];
     const x = atlasData.x[i];
     const y = atlasData.y[i];
+    const z = zArr && i < zArr.length ? zArr[i] : 0;
     sumX[t] += x;
     sumY[t] += y;
     counts[t]++;
     if (t === p) {
       correct[t].push(x, y);
+      correctZ[t].push(z);
     } else {
       mistakes.push(x, y);
-      if (t >= 0 && t < 10) mistakesByClass[t].push(x, y);
+      if (t >= 0 && t < 10) {
+        mistakesByClass[t].push(x, y);
+        mistakesByClassZ[t].push(z);
+      }
     }
   }
 
@@ -2899,7 +3092,7 @@ function buildUmap2dBuckets(atlasData) {
       centroids.push({ cls: d, x: sumX[d] / counts[d], y: sumY[d] / counts[d] });
     }
   }
-  return { correct, mistakes, mistakesByClass, centroids };
+  return { correct, correctZ, mistakes, mistakesByClass, mistakesByClassZ, centroids, hasZ: Boolean(zArr) };
 }
 
 let umap2dNavBound = false;
@@ -2962,7 +3155,7 @@ function bindUmap2dNavHandlers(canvas) {
         const hh = rect.height * 0.5;
 
         const prevZoom = umap2dCam.zoom;
-        const nextZoom = Math.max(0.75, Math.min(14.0, prevZoom * (p.dist / prevPinchDist)));
+        const nextZoom = Math.max(0.75, Math.min(20.0, prevZoom * (p.dist / prevPinchDist)));
         const ratio = nextZoom / prevZoom;
         umap2dCam.panX = mx - hw - (mx - hw - umap2dCam.panX) * ratio + (p.midX - prevPinchMidX);
         umap2dCam.panY = my - hh - (my - hh - umap2dCam.panY) * ratio + (p.midY - prevPinchMidY);
@@ -3015,7 +3208,7 @@ function bindUmap2dNavHandlers(canvas) {
 
       const prevZoom = umap2dCam.zoom;
       const factor = Math.exp(-e.deltaY * 0.0014);
-      const nextZoom = Math.max(0.75, Math.min(14.0, prevZoom * factor));
+      const nextZoom = Math.max(0.75, Math.min(20.0, prevZoom * factor));
       if (Math.abs(nextZoom - prevZoom) < 1e-5) return;
 
       const ratio = nextZoom / prevZoom;
@@ -3035,9 +3228,9 @@ function bindUmap2dNavHandlers(canvas) {
 }
 
 function drawUmap2dGrid(ctx, cssW, cssH) {
-  ctx.fillStyle = "#0f0f10";
+  ctx.fillStyle = "#0c1018";
   ctx.fillRect(0, 0, cssW, cssH);
-  ctx.strokeStyle = "rgba(237, 237, 237, 0.045)";
+  ctx.strokeStyle = "rgba(186, 212, 248, 0.055)";
   ctx.lineWidth = 1;
   for (let gx = 1; gx < 6; gx++) {
     const xPos = Math.round((cssW / 6) * gx) + 0.5;
@@ -3055,7 +3248,17 @@ function drawUmap2dGrid(ctx, cssW, cssH) {
   }
 }
 
-function drawUmap2dCentroids(ctx, centroids, cssW, cssH, atlasData, mode, focusedSet = null, probs = null) {
+function drawUmap2dCentroids(
+  ctx,
+  centroids,
+  cssW,
+  cssH,
+  atlasData,
+  mode,
+  focusedSet = null,
+  probs = null,
+  customBounds = null
+) {
   const isFashion = mode === "fashion";
   ctx.font = `${isFashion ? "700 11.5px" : "700 12.5px"} "IBM Plex Mono", monospace`;
   ctx.textAlign = "center";
@@ -3063,14 +3266,14 @@ function drawUmap2dCentroids(ctx, centroids, cssW, cssH, atlasData, mode, focuse
   for (let i = 0; i < centroids.length; i++) {
     const c = centroids[i];
     if (focusedSet && !focusedSet.has(c.cls)) continue;
-    const { cx: mx, cy: my } = mapUmapToCanvas(c.x, c.y, cssW, cssH, atlasData);
+    const { cx: mx, cy: my } = mapUmapToCanvas(c.x, c.y, cssW, cssH, atlasData, customBounds);
     if (mx < -60 || mx > cssW + 60 || my < -30 || my > cssH + 30) continue;
     const baseName = getClassName(c.cls, mode);
     const prob = probs && typeof probs[c.cls] === "number" ? probs[c.cls] : null;
     const showProb = Boolean(focusedSet && prob !== null);
     const pctStr = showProb ? (prob * 100 >= 1 || prob === 0 ? `${Math.round(prob * 100)}%` : `${(prob * 100).toFixed(1)}%`) : "";
     const label = showProb ? `${baseName} · ${pctStr}` : baseName;
-    ctx.fillStyle = "rgba(15, 15, 16, 0.94)";
+    ctx.fillStyle = "rgba(12, 16, 24, 0.94)";
     ctx.strokeStyle = CLASS_COLORS[c.cls] + "dd";
     ctx.lineWidth = 1.45;
     if (isFashion || showProb) {
@@ -3233,14 +3436,20 @@ function renderUmapPoints(points, activeIdx) {
         return;
       }
       lastUmapPoints = projectLivePoints3d(lastUmapPoints, activeMode);
-      const live3d = lastUmapPoints.map((pt) => ({
-        ...pt,
-        x: typeof pt.x3 === "number" ? pt.x3 : pt.x,
-        y: typeof pt.y3 === "number" ? pt.y3 : pt.y,
-        z: typeof pt.z3 === "number" ? pt.z3 : undefined,
-      }));
+      const activePt3d = getActiveUmapPoint(lastUmapPoints, lastUmapActiveIdx);
+      const live3d = activePt3d
+        ? [
+            {
+              ...activePt3d,
+              origIdx: lastUmapActiveIdx,
+              x: typeof activePt3d.x3 === "number" ? activePt3d.x3 : activePt3d.x,
+              y: typeof activePt3d.y3 === "number" ? activePt3d.y3 : activePt3d.y,
+              z: typeof activePt3d.z3 === "number" ? activePt3d.z3 : undefined,
+            },
+          ]
+        : [];
       viewer.resize();
-      viewer.setLivePoints(live3d, lastUmapActiveIdx);
+      viewer.setLivePoints(live3d, 0);
       updateUmapCoordsLabel(lastUmapPoints, lastUmapActiveIdx);
     }
     return;
@@ -3250,6 +3459,19 @@ function renderUmapPoints(points, activeIdx) {
   const st = store();
   const atlasData = st.atlasData;
   const { cssW, cssH, dpr, pixelW, pixelH } = getUmapMetrics(canvas);
+
+  if (!st.umap3dData && !st.umap3dPromise) {
+    ensureUmap3dLoaded(activeMode).then((res) => {
+      if (res && activeMode === st.mode) {
+        if (st.atlasData) {
+          st.umap2dBuckets = buildUmap2dBuckets(st.atlasData, res);
+        }
+        if (umapViewMode === "2d") {
+          renderUmapPoints(lastUmapPoints, lastUmapActiveIdx);
+        }
+      }
+    });
+  }
 
   if (canvas.width !== pixelW || canvas.height !== pixelH) {
     canvas.width = pixelW;
@@ -3268,9 +3490,9 @@ function renderUmapPoints(points, activeIdx) {
 
   if (!atlasData) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = "#0f0f10";
+    ctx.fillStyle = "#0c1018";
     ctx.fillRect(0, 0, cssW, cssH);
-    ctx.fillStyle = "#85858b";
+    ctx.fillStyle = "#7b91b0";
     ctx.font = '12px "IBM Plex Mono", monospace';
     ctx.textAlign = "center";
     ctx.fillText(
@@ -3282,11 +3504,19 @@ function renderUmapPoints(points, activeIdx) {
   }
 
   const effFocus = getEffectiveFocusedClasses();
-  const isDefaultCam =
-    !effFocus &&
-    Math.abs(umap2dCam.zoom - 1.0) < 1e-3 &&
-    Math.abs(umap2dCam.panX) < 0.5 &&
-    Math.abs(umap2dCam.panY) < 0.5;
+  const activePt = getActiveUmapPoint(points, activeIdx);
+  const focusedBounds2d = compute2dFocusedBounds(
+    atlasData,
+    effFocus,
+    st.umapDenseMeta,
+    activePt ? [activePt] : []
+  );
+  const zRange = compute2dZRange(atlasData, effFocus, st.umapDenseMeta, st.umap3dData);
+
+  // Depth simulation: higher z3 => larger zNorm (0 = front/closest, 1 = deep/farthest)
+  // Deeper items appear smaller and require zooming in further to become clearly visible
+  const normZ = (zVal) => Math.max(0, Math.min(1, (zVal - zRange.zMin) * zRange.invSpan));
+  const zoomPow = Math.pow(umap2dCam.zoom, 0.78);
 
   if (umapDisplayMode === "images") {
     const denseMeta = st.umapDenseMeta;
@@ -3294,48 +3524,58 @@ function renderUmapPoints(points, activeIdx) {
     if (!denseMeta || !denseImg) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       drawUmap2dGrid(ctx, cssW, cssH);
-      ctx.fillStyle = "#85858b";
+      ctx.fillStyle = "#7b91b0";
       ctx.font = '12px "IBM Plex Mono", monospace';
       ctx.textAlign = "center";
-      ctx.fillText("Loading 1,000 sample images…", cssW / 2, cssH / 2);
-    } else if (isDefaultCam) {
-      if (
-        !st.umapDenseImagesCanvas ||
-        !st.umapDenseImagesSize ||
-        st.umapDenseImagesSize.pixelW !== pixelW ||
-        st.umapDenseImagesSize.pixelH !== pixelH
-      ) {
-        prerenderUmapDenseImages2d(activeMode);
-      }
-      if (st.umapDenseImagesCanvas) {
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.drawImage(st.umapDenseImagesCanvas, 0, 0, canvas.width, canvas.height);
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      }
+      ctx.fillText("Loading sample images…", cssW / 2, cssH / 2);
     } else {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       drawUmap2dGrid(ctx, cssW, cssH);
       const tileSize = denseMeta.tile_size || 28;
-      const total = getDenseSpriteCount(denseMeta);
-      const sz =
-        total > 600
-          ? Math.max(8, Math.min(34, 6 + Math.sqrt(umap2dCam.zoom) * 5))
-          : Math.max(12, Math.min(34, 10 + Math.sqrt(umap2dCam.zoom) * 6));
-      const half = sz * 0.5;
-      const activePt2d = getActiveUmapPoint(points, activeIdx);
-      iterateUmapSpriteMeta(denseMeta, (x2, y2, col, row, t, p) => {
+      const baseSz = 9 + zoomPow * 11.5;
+
+      // Collect visible Top-3 items and sort back-to-front (highest Z first, lowest Z on top)
+      const visibleSprites = [];
+      iterateUmapSpriteMeta(denseMeta, (x2, y2, col, row, t, p, z3) => {
         if (effFocus && !effFocus.has(t)) return;
-        const { cx, cy } = mapUmapToCanvas(x2, y2, cssW, cssH, atlasData);
-        if (cx < -sz || cx > cssW + sz || cy < -sz || cy > cssH + sz) return;
-        const dx = cx - half;
-        const dy = cy - half;
-        const isMistake = t !== p;
-        ctx.fillStyle = "#0b0b0c";
+        const { cx, cy } = mapUmapToCanvas(x2, y2, cssW, cssH, atlasData, focusedBounds2d);
+        if (cx < -56 || cx > cssW + 56 || cy < -56 || cy > cssH + 56) return;
+        visibleSprites.push({ cx, cy, col, row, t, p, zNorm: normZ(z3) });
+      });
+      visibleSprites.sort((a, b) => b.zNorm - a.zNorm);
+
+      ctx.save();
+      for (let i = 0; i < visibleSprites.length; i++) {
+        const it = visibleSprites[i];
+        const depthScale = 1.0 / (0.85 + it.zNorm * 3.35);
+        const sz = Math.max(3.2, Math.min(50, baseSz * depthScale));
+        const depthAlpha = Math.max(
+          0.14,
+          Math.min(1.0, (umap2dCam.zoom - (it.zNorm - 0.28) * 3.0) / 1.35)
+        );
+        const isMistake = it.t !== it.p;
+        const borderCol = isMistake ? "#e5484d" : CLASS_COLORS[it.t] || "#9cb0cc";
+
+        // Distant high-Z items appear as subtle miniature depth specks until zoomed in
+        if (sz < 7.5) {
+          ctx.globalAlpha = depthAlpha * 0.72;
+          ctx.fillStyle = borderCol;
+          ctx.beginPath();
+          ctx.arc(it.cx, it.cy, Math.max(1.5, sz * 0.36), 0, Math.PI * 2);
+          ctx.fill();
+          continue;
+        }
+
+        const half = sz * 0.5;
+        const dx = it.cx - half;
+        const dy = it.cy - half;
+        ctx.globalAlpha = depthAlpha;
+        ctx.fillStyle = "#0b1019";
         ctx.fillRect(dx, dy, sz, sz);
         ctx.drawImage(
           denseImg,
-          col * tileSize,
-          row * tileSize,
+          it.col * tileSize,
+          it.row * tileSize,
           tileSize,
           tileSize,
           dx,
@@ -3343,10 +3583,12 @@ function renderUmapPoints(points, activeIdx) {
           sz,
           sz
         );
-        ctx.strokeStyle = isMistake ? "#e5484d" : CLASS_COLORS[t] || "#a1a1a6";
-        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = borderCol;
+        ctx.lineWidth = it.zNorm < 0.35 ? 1.25 : 0.95;
         ctx.strokeRect(dx + 0.5, dy + 0.5, sz - 1, sz - 1);
-      });
+      }
+      ctx.restore();
+
       if (st.umap2dBuckets) {
         drawUmap2dCentroids(
           ctx,
@@ -3356,55 +3598,68 @@ function renderUmapPoints(points, activeIdx) {
           atlasData,
           activeMode,
           effFocus,
-          activePt2d ? activePt2d.probs : null
+          activePt ? activePt.probs : null,
+          focusedBounds2d
         );
       }
     }
-  } else if (isDefaultCam && st.umapStaticCanvas) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(st.umapStaticCanvas, 0, 0, canvas.width, canvas.height);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   } else {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawUmap2dGrid(ctx, cssW, cssH);
-    const buckets = st.umap2dBuckets || (st.umap2dBuckets = buildUmap2dBuckets(atlasData));
-    const dotSize = Math.max(1.8, Math.min(4.0, 1.6 + Math.sqrt(umap2dCam.zoom) * 0.55));
-    const halfDot = dotSize * 0.5;
-    const activePt2dDots = getActiveUmapPoint(points, activeIdx);
+    if (!st.umap2dBuckets || (st.umap3dData && !st.umap2dBuckets.hasZ)) {
+      st.umap2dBuckets = buildUmap2dBuckets(atlasData, st.umap3dData);
+    }
+    const buckets = st.umap2dBuckets;
+    const baseDot = 2.0 + zoomPow * 1.45;
+    const visibleDots = [];
+
     for (let d = 0; d < 10; d++) {
       if (effFocus && !effFocus.has(d)) continue;
       const arr = buckets.correct[d];
-      ctx.fillStyle = CLASS_COLORS[d] + "77";
+      const zArr = buckets.correctZ ? buckets.correctZ[d] : null;
       for (let i = 0; i < arr.length; i += 2) {
-        const { cx, cy } = mapUmapToCanvas(arr[i], arr[i + 1], cssW, cssH, atlasData);
-        if (cx < -4 || cx > cssW + 4 || cy < -4 || cy > cssH + 4) continue;
-        ctx.fillRect(cx - halfDot, cy - halfDot, dotSize, dotSize);
+        const { cx, cy } = mapUmapToCanvas(arr[i], arr[i + 1], cssW, cssH, atlasData, focusedBounds2d);
+        if (cx < -6 || cx > cssW + 6 || cy < -6 || cy > cssH + 6) continue;
+        const zVal = zArr ? zArr[i >> 1] : 0;
+        visibleDots.push({ cx, cy, col: CLASS_COLORS[d], isMistake: false, zNorm: normZ(zVal) });
       }
-    }
-    ctx.fillStyle = "#e5484d";
-    const misR = Math.max(1.9, Math.min(3.6, 1.7 + Math.sqrt(umap2dCam.zoom) * 0.4));
-    if (effFocus && buckets.mistakesByClass) {
-      for (let d = 0; d < 10; d++) {
-        if (!effFocus.has(d)) continue;
+      if (buckets.mistakesByClass) {
         const mis = buckets.mistakesByClass[d];
+        const misZ = buckets.mistakesByClassZ ? buckets.mistakesByClassZ[d] : null;
         for (let i = 0; i < mis.length; i += 2) {
-          const { cx, cy } = mapUmapToCanvas(mis[i], mis[i + 1], cssW, cssH, atlasData);
+          const { cx, cy } = mapUmapToCanvas(mis[i], mis[i + 1], cssW, cssH, atlasData, focusedBounds2d);
           if (cx < -6 || cx > cssW + 6 || cy < -6 || cy > cssH + 6) continue;
-          ctx.beginPath();
-          ctx.arc(cx, cy, misR, 0, Math.PI * 2);
-          ctx.fill();
+          const zVal = misZ ? misZ[i >> 1] : 0;
+          visibleDots.push({ cx, cy, col: "#e5484d", isMistake: true, zNorm: normZ(zVal) });
         }
       }
-    } else {
-      const mis = buckets.mistakes;
-      for (let i = 0; i < mis.length; i += 2) {
-        const { cx, cy } = mapUmapToCanvas(mis[i], mis[i + 1], cssW, cssH, atlasData);
-        if (cx < -6 || cx > cssW + 6 || cy < -6 || cy > cssH + 6) continue;
+    }
+
+    // Painter's order: deepest (highest Z) first, closest (lowest Z) on top
+    visibleDots.sort((a, b) => b.zNorm - a.zNorm);
+
+    ctx.save();
+    for (let i = 0; i < visibleDots.length; i++) {
+      const pt = visibleDots[i];
+      const depthScale = 1.0 / (0.85 + pt.zNorm * 3.1);
+      const r = Math.max(0.85, Math.min(5.2, baseDot * depthScale * (pt.isMistake ? 0.72 : 0.6)));
+      const depthAlpha = Math.max(
+        0.14,
+        Math.min(0.92, (umap2dCam.zoom - (pt.zNorm - 0.25) * 2.8) / 1.45)
+      );
+      ctx.globalAlpha = pt.isMistake ? Math.min(1, depthAlpha * 1.15) : depthAlpha;
+      ctx.fillStyle = pt.col;
+      if (pt.isMistake) {
         ctx.beginPath();
-        ctx.arc(cx, cy, misR, 0, Math.PI * 2);
+        ctx.arc(pt.cx, pt.cy, r, 0, Math.PI * 2);
         ctx.fill();
+      } else {
+        const dSz = r * 2;
+        ctx.fillRect(pt.cx - r, pt.cy - r, dSz, dSz);
       }
     }
+    ctx.restore();
+
     drawUmap2dCentroids(
       ctx,
       buckets.centroids,
@@ -3413,21 +3668,21 @@ function renderUmapPoints(points, activeIdx) {
       atlasData,
       activeMode,
       effFocus,
-      activePt2dDots ? activePt2dDots.probs : null
+      activePt ? activePt.probs : null,
+      focusedBounds2d
     );
   }
 
-  if (!points || points.length === 0) return;
+  if (!activePt) return;
 
-  const mapped = points.map((pt) => ({
-    ...pt,
-    ...mapUmapToCanvas(pt.x, pt.y, cssW, cssH, atlasData),
-  }));
+  const activeMapped2d = {
+    ...activePt,
+    ...mapUmapToCanvas(activePt.x, activePt.y, cssW, cssH, atlasData, focusedBounds2d),
+  };
 
   ctx.save();
 
-  // True High-D Nearest Neighbor Tethers in 2D UMAP (only to visible classes)
-  const activeMapped2d = mapped[activeIdx] || mapped[0];
+  // True High-D Nearest Neighbor Tethers in 2D UMAP (only for the selected image, to visible classes)
   if (umapShowTethers && activeMapped2d && lastHighDSim && lastHighDSim.topNeighbors.length) {
     const nbs = lastHighDSim.topNeighbors;
     let rank = 0;
@@ -3436,7 +3691,7 @@ function renderUmapPoints(points, activeIdx) {
       if (effFocus && !effFocus.has(nb.t)) continue;
       if (typeof nb.x2 !== "number" || typeof nb.y2 !== "number") continue;
       rank++;
-      const np = mapUmapToCanvas(nb.x2, nb.y2, cssW, cssH, atlasData);
+      const np = mapUmapToCanvas(nb.x2, nb.y2, cssW, cssH, atlasData, focusedBounds2d);
       const col = CLASS_COLORS[nb.t] || "#47a8ff";
       ctx.beginPath();
       ctx.moveTo(activeMapped2d.cx, activeMapped2d.cy);
@@ -3449,7 +3704,7 @@ function renderUmapPoints(points, activeIdx) {
 
       ctx.beginPath();
       ctx.arc(np.cx, np.cy, rank === 1 ? 6.5 : 4.5, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(15, 15, 16, 0.85)";
+      ctx.fillStyle = "rgba(12, 16, 24, 0.88)";
       ctx.fill();
       ctx.strokeStyle = rank === 1 ? "#47a8ff" : col;
       ctx.lineWidth = 1.6;
@@ -3463,93 +3718,66 @@ function renderUmapPoints(points, activeIdx) {
     }
   }
 
-  if (mapped.length > 1) {
+  // Render ONLY the selected user-drawn image (never compare with other user-drawn images)
+  const m = activeMapped2d;
+  const bgTileSz = Math.max(14, Math.min(34, 11 + Math.sqrt(umap2dCam.zoom) * 6));
+
+  if (umapDisplayMode === "images" && m.thumbCanvas) {
+    const sz = Math.max(24, Math.min(54, Math.round(bgTileSz * 1.65)));
+    const half = sz * 0.5;
+    const dx = m.cx - half;
+    const dy = m.cy - half;
+
+    ctx.fillStyle = "rgba(71, 168, 255, 0.34)";
+    ctx.fillRect(dx - 3, dy - 3, sz + 6, sz + 6);
+
+    ctx.fillStyle = "#0b1019";
+    ctx.fillRect(dx, dy, sz, sz);
+    ctx.drawImage(m.thumbCanvas, 0, 0, 28, 28, dx, dy, sz, sz);
+
+    ctx.strokeStyle = "#47a8ff";
+    ctx.lineWidth = 2.2;
+    ctx.strokeRect(dx - 0.5, dy - 0.5, sz + 1, sz + 1);
+    ctx.strokeStyle = "#edf3fc";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(dx - 2, dy - 2, sz + 4, sz + 4);
+
+    const tag = `#${activeIdx + 1}:${m.label}`;
+    ctx.font = '600 10px "IBM Plex Mono", monospace';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const tw = Math.ceil(ctx.measureText(tag).width) + 8;
+    const th = 14;
+    const ly = Math.max(th * 0.5 + 2, dy - th * 0.5 - 5);
+    ctx.fillStyle = "rgba(12, 16, 24, 0.92)";
+    ctx.fillRect(m.cx - tw * 0.5, ly - th * 0.5, tw, th);
+    ctx.strokeStyle = "rgba(71, 168, 255, 0.85)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(m.cx - tw * 0.5 + 0.5, ly - th * 0.5 + 0.5, tw - 1, th - 1);
+    ctx.fillStyle = "#edf3fc";
+    ctx.fillText(tag, m.cx, ly + 0.5);
+  } else {
     ctx.beginPath();
-    ctx.setLineDash([4, 4]);
-    ctx.strokeStyle = "rgba(237, 237, 237, 0.36)";
-    ctx.lineWidth = 1.25;
-    mapped.forEach((m, i) => {
-      if (i === 0) ctx.moveTo(m.cx, m.cy);
-      else ctx.lineTo(m.cx, m.cy);
-    });
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
-  const drawOrder = mapped
-    .map((m, i) => ({ m, i }))
-    .sort((a, b) => (a.i === activeIdx ? 1 : b.i === activeIdx ? -1 : a.i - b.i));
-
-  const bgTileSz = Math.max(12, Math.min(34, 10 + Math.sqrt(umap2dCam.zoom) * 6));
-
-  drawOrder.forEach(({ m, i }) => {
-    const isAct = i === activeIdx;
-
-    if (umapDisplayMode === "images" && m.thumbCanvas) {
-      const sz = isAct
-        ? Math.max(24, Math.min(54, Math.round(bgTileSz * 1.65)))
-        : Math.max(18, Math.min(42, Math.round(bgTileSz * 1.25)));
-      const half = sz * 0.5;
-      const dx = m.cx - half;
-      const dy = m.cy - half;
-
-      ctx.fillStyle = isAct ? "rgba(71, 168, 255, 0.34)" : "rgba(71, 168, 255, 0.2)";
-      ctx.fillRect(dx - 3, dy - 3, sz + 6, sz + 6);
-
-      ctx.fillStyle = "#0b0b0c";
-      ctx.fillRect(dx, dy, sz, sz);
-      ctx.drawImage(m.thumbCanvas, 0, 0, 28, 28, dx, dy, sz, sz);
-
-      ctx.strokeStyle = "#47a8ff";
-      ctx.lineWidth = isAct ? 2.2 : 1.5;
-      ctx.strokeRect(dx - 0.5, dy - 0.5, sz + 1, sz + 1);
-      if (isAct) {
-        ctx.strokeStyle = "#ededed";
-        ctx.lineWidth = 1;
-        ctx.strokeRect(dx - 2, dy - 2, sz + 4, sz + 4);
-      }
-
-      const tag = `#${i + 1}:${m.label}`;
-      ctx.font = `${isAct ? "600" : "500"} ${isAct ? 10 : 9}px "IBM Plex Mono", monospace`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      const tw = Math.ceil(ctx.measureText(tag).width) + 8;
-      const th = isAct ? 14 : 13;
-      const ly = Math.max(th * 0.5 + 2, dy - th * 0.5 - 5);
-      ctx.fillStyle = "rgba(15, 15, 16, 0.9)";
-      ctx.fillRect(m.cx - tw * 0.5, ly - th * 0.5, tw, th);
-      ctx.strokeStyle = isAct ? "rgba(71, 168, 255, 0.85)" : "rgba(237, 237, 237, 0.45)";
-      ctx.lineWidth = 1;
-      ctx.strokeRect(m.cx - tw * 0.5 + 0.5, ly - th * 0.5 + 0.5, tw - 1, th - 1);
-      ctx.fillStyle = isAct ? "#ededed" : "#b8b8be";
-      ctx.fillText(tag, m.cx, ly + 0.5);
-      return;
-    }
-
-    const r = isAct ? 11 : 6;
-
-    ctx.beginPath();
-    ctx.arc(m.cx, m.cy, r, 0, Math.PI * 2);
-    ctx.fillStyle = isAct ? "rgba(71, 168, 255, 0.28)" : "rgba(71, 168, 255, 0.16)";
+    ctx.arc(m.cx, m.cy, 11, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(71, 168, 255, 0.28)";
     ctx.fill();
 
     ctx.beginPath();
-    ctx.arc(m.cx, m.cy, isAct ? 7 : 4.2, 0, Math.PI * 2);
-    ctx.strokeStyle = isAct ? "#ededed" : "rgba(237, 237, 237, 0.7)";
-    ctx.lineWidth = isAct ? 2 : 1.2;
+    ctx.arc(m.cx, m.cy, 7, 0, Math.PI * 2);
+    ctx.strokeStyle = "#edf3fc";
+    ctx.lineWidth = 2;
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.arc(m.cx, m.cy, isAct ? 3 : 2, 0, Math.PI * 2);
+    ctx.arc(m.cx, m.cy, 3, 0, Math.PI * 2);
     ctx.fillStyle = "#47a8ff";
     ctx.fill();
 
-    ctx.font = `${isAct ? "600" : "500"} ${isAct ? 10 : 9}px "IBM Plex Mono", monospace`;
-    ctx.fillStyle = isAct ? "#ededed" : "#a1a1a6";
+    ctx.font = '600 10px "IBM Plex Mono", monospace';
+    ctx.fillStyle = "#edf3fc";
     ctx.textAlign = "center";
-    ctx.fillText(`#${i + 1}:${m.label}`, m.cx, Math.max(12, m.cy - (isAct ? 14 : 9)));
-  });
-
+    ctx.fillText(`#${activeIdx + 1}:${m.label}`, m.cx, Math.max(12, m.cy - 14));
+  }
   ctx.restore();
 }
 
@@ -3966,55 +4194,20 @@ function syncHeroMetricsForMode() {
   }
 }
 
-const COMPLEXITY_STORAGE_KEY = "featurescope_ui_complexity";
-let uiComplexity = (() => {
-  try {
-    return localStorage.getItem(COMPLEXITY_STORAGE_KEY) === "technical" ? "technical" : "beginner";
-  } catch (_) {
-    return "beginner";
-  }
-})();
+const uiComplexity = "beginner";
 
 function applyComplexityBodyClass() {
-  document.body.classList.toggle("is-beginner-mode", uiComplexity === "beginner");
-  document.querySelectorAll(".complexity-toggle [data-complexity]").forEach((btn) => {
-    const active = btn.dataset.complexity === uiComplexity;
-    btn.classList.toggle("is-active", active);
-    btn.setAttribute("aria-pressed", String(active));
-  });
+  document.body.classList.add("is-beginner-mode");
 }
 
-function setUiComplexity(level) {
-  const next = level === "technical" ? "technical" : "beginner";
-  if (uiComplexity === next) {
-    applyComplexityBodyClass();
-    return;
-  }
-  uiComplexity = next;
-  try {
-    localStorage.setItem(COMPLEXITY_STORAGE_KEY, next);
-  } catch (_) {
-    // ignore
-  }
+function setUiComplexity() {
   applyComplexityBodyClass();
-  syncStaticModeCopy();
-  if (lastBatchResult) {
-    updateActiveItemViews(lastBatchResult, false);
-  }
-  window.dispatchEvent(new CustomEvent("featurescope:complexitychange", { detail: { complexity: next } }));
 }
-
-document.querySelectorAll(".complexity-toggle [data-complexity]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const level = btn.dataset.complexity;
-    if (level) setUiComplexity(level);
-  });
-});
 
 function syncStaticModeCopy() {
   const c = cfg();
   const isFashion = activeMode === "fashion";
-  const isBeginner = uiComplexity === "beginner";
+  const isBeginner = true;
   applyComplexityBodyClass();
 
   // Sync both topbar and studio mode switchers
@@ -4023,12 +4216,6 @@ function syncStaticModeCopy() {
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-pressed", String(active));
   });
-
-  // Digits-only benchmark link: clearly labeled & hidden in Fashion mode
-  const benchLink = document.getElementById("nav-benchmark-link");
-  if (benchLink) {
-    benchLink.hidden = isFashion;
-  }
 
   syncHeroMetricsForMode();
 
@@ -4100,9 +4287,7 @@ function syncStaticModeCopy() {
   document.getElementById("conv3-grid-title").textContent = c.lab.convGrids[2][0];
   document.getElementById("conv3-grid-meta").textContent = c.lab.convGrids[2][1];
 
-  document.getElementById("umap-title").textContent = isBeginner
-    ? "AI Memory Map (10,000 items)"
-    : c.lab.umapTitle;
+  document.getElementById("umap-title").textContent = "Top-3 AI Memory Map";
   document.getElementById("atlas-section-title").textContent = isBeginner
     ? "AI Hall of Mistakes"
     : c.lab.atlasTitle;
@@ -4183,10 +4368,8 @@ async function switchMode(nextMode) {
   if (ambientEngine) {
     ambientEngine.setMode(nextMode);
   }
-  if (umapFocusMode === "custom") {
-    umapFocusMode = "top3";
-    umapFocusedClasses.clear();
-  }
+  lastTop3Classes = [0, 1, 2];
+  canvasUndoStack.length = 0;
   if (umapDisplayMode === "images") {
     const sprites = await ensureUmapDenseSpritesLoaded(nextMode);
     if (activeMode === nextMode && sprites && umap3dViewer) {
@@ -4358,15 +4541,11 @@ if (appFullscreenBtn) {
       return;
     }
 
-    if (requestFs) {
-      try {
-        await requestFs.call(docEl);
-        appPseudoFs = false;
-        syncAppFullscreenBtn();
-        return;
-      } catch (_) {
-        // Fall through to pseudo-fullscreen if blocked by browser policy
-      }
+    const enteredNative = await requestNativeFullscreenSafe(docEl);
+    if (enteredNative) {
+      appPseudoFs = false;
+      syncAppFullscreenBtn();
+      return;
     }
 
     appPseudoFs = !appPseudoFs;
@@ -4437,7 +4616,9 @@ drawCanvas.addEventListener("pointerdown", (e) => {
       drawBoundingBoxes(segmentedItems);
       return;
     }
+    pushCanvasUndoState();
   } else {
+    pushCanvasUndoState();
     eraserPt = null;
     hasInk = true;
     canvasHintEl.classList.add("is-hidden");
@@ -4488,7 +4669,7 @@ function endStroke() {
 drawCanvas.addEventListener("pointerup", endStroke);
 drawCanvas.addEventListener("pointercancel", endStroke);
 
-document.getElementById("clear-btn").addEventListener("click", clearAll);
+document.getElementById("clear-btn").addEventListener("click", () => clearAll({ recordUndo: true }));
 brushSlider.addEventListener("input", () => {
   brushValueEl.textContent = `${brushSlider.value}px`;
 });
@@ -4668,7 +4849,10 @@ function drawGarmentCoat(ctx, cx, cy, scale) {
   ctx.restore();
 }
 
-function drawPreset(name) {
+function drawPreset(name, { recordUndo = false } = {}) {
+  if (recordUndo) {
+    pushCanvasUndoState();
+  }
   clearAll();
   hasInk = true;
   canvasHintEl.classList.add("is-hidden");
@@ -4808,6 +4992,7 @@ async function sampleRealFashionItem() {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = async () => {
+      if (hasInk) pushCanvasUndoState();
       clearAll();
       hasInk = true;
       canvasHintEl.classList.add("is-hidden");
@@ -4838,7 +5023,7 @@ async function sampleRealFashionItem() {
 }
 
 document.querySelectorAll("[data-preset]").forEach((btn) => {
-  btn.addEventListener("click", () => drawPreset(btn.getAttribute("data-preset")));
+  btn.addEventListener("click", () => drawPreset(btn.getAttribute("data-preset"), { recordUndo: true }));
 });
 
 // ---------------------------------------------------------------------------
@@ -4866,7 +5051,135 @@ function isSampleListModalOpen() {
   return Boolean(sampleListModalEl && !sampleListModalEl.hidden);
 }
 
-async function drawSpriteSampleToCanvas(mode, item, spriteImg, meta) {
+function getCanvasInkBoxes() {
+  if (!drawCanvas || !drawCtx || !hasInk) return [];
+  if (PRE && typeof PRE.segmentAndPreprocess === "function") {
+    try {
+      const w = drawCanvas.width;
+      const h = drawCanvas.height;
+      const rgba = drawCtx.getImageData(0, 0, w, h).data;
+      const gray = new Float32Array(w * h);
+      for (let i = 0; i < w * h; i++) {
+        gray[i] = rgba[i * 4] / 255.0;
+      }
+      const segs = PRE.segmentAndPreprocess(gray, h, w, { autoInvert: false });
+      return segs.map((s) => s.box);
+    } catch (_) {
+      // Fallback to last segmentedItems
+    }
+  }
+  return Array.isArray(segmentedItems) ? segmentedItems.map((s) => s.box) : [];
+}
+
+function planSpecimenCanvasDrop(clientX, clientY, mode) {
+  const W = drawCanvas.width;
+  const H = drawCanvas.height;
+  const centered = {
+    action: "load",
+    size: 204,
+    ox: Math.round((W - 204) / 2),
+    oy: Math.round((H - 204) / 2),
+  };
+  if (!hasInk || activeMode !== mode) return centered;
+
+  const boxes = getCanvasInkBoxes();
+  if (boxes.length === 0) return centered;
+
+  const rect = drawCanvas.getBoundingClientRect();
+  if (!rect || rect.width < 10 || rect.height < 10) return { ...centered, action: "replace" };
+  const dropCX = ((clientX - rect.left) / rect.width) * W;
+  const dropCY = ((clientY - rect.top) / rect.height) * H;
+
+  // 1. Dropped directly on top of an existing drawing -> replace
+  const hitPad = 4;
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    if (
+      dropCX >= b.x0 - hitPad &&
+      dropCX <= b.x1 + hitPad &&
+      dropCY >= b.y0 - hitPad &&
+      dropCY <= b.y1 + hitPad
+    ) {
+      return { ...centered, action: "replace" };
+    }
+  }
+
+  // 2. Dropped outside existing drawing borders -> find free horizontal slots
+  const EDGE_PAD = 10;
+  const GAP = 14;
+  const MIN_TILE_SIZE = 86;
+  const MAX_TILE_SIZE = 152;
+
+  const blocked = boxes
+    .map((b) => [Math.max(EDGE_PAD, b.x0 - GAP), Math.min(W - EDGE_PAD, b.x1 + GAP)])
+    .sort((a, b) => a[0] - b[0]);
+
+  const merged = [];
+  for (let i = 0; i < blocked.length; i++) {
+    const cur = blocked[i];
+    if (!merged.length || cur[0] > merged[merged.length - 1][1]) {
+      merged.push([cur[0], cur[1]]);
+    } else {
+      merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], cur[1]);
+    }
+  }
+
+  const freeSlots = [];
+  let cursor = EDGE_PAD;
+  for (let i = 0; i < merged.length; i++) {
+    if (merged[i][0] > cursor) {
+      freeSlots.push({ start: cursor, end: merged[i][0] });
+    }
+    cursor = Math.max(cursor, merged[i][1]);
+  }
+  if (cursor < W - EDGE_PAD) {
+    freeSlots.push({ start: cursor, end: W - EDGE_PAD });
+  }
+
+  // Prefer the exact free slot where the user dropped (left / right / between)
+  let chosenSlot = null;
+  for (let i = 0; i < freeSlots.length; i++) {
+    if (dropCX >= freeSlots[i].start - GAP && dropCX <= freeSlots[i].end + GAP) {
+      chosenSlot = freeSlots[i];
+      break;
+    }
+  }
+
+  if (chosenSlot) {
+    if (chosenSlot.end - chosenSlot.start < MIN_TILE_SIZE) {
+      return { ...centered, action: "replace" };
+    }
+  } else {
+    // Dropped above or below a drawing: pick nearest open horizontal slot with enough room
+    let bestDist = Infinity;
+    for (let i = 0; i < freeSlots.length; i++) {
+      const s = freeSlots[i];
+      if (s.end - s.start < MIN_TILE_SIZE) continue;
+      const mid = (s.start + s.end) * 0.5;
+      const d = Math.abs(dropCX - mid);
+      if (d < bestDist) {
+        bestDist = d;
+        chosenSlot = s;
+      }
+    }
+  }
+
+  if (!chosenSlot) {
+    return { ...centered, action: "replace" };
+  }
+
+  const slotW = chosenSlot.end - chosenSlot.start;
+  const tileDrawSize = Math.min(MAX_TILE_SIZE, H - EDGE_PAD * 2, Math.max(MIN_TILE_SIZE, Math.floor(slotW)));
+  const minOx = chosenSlot.start;
+  const maxOx = chosenSlot.end - tileDrawSize;
+  const ox = Math.round(Math.max(minOx, Math.min(maxOx, dropCX - tileDrawSize * 0.5)));
+  const idealOy = Math.round((H - tileDrawSize) * 0.5);
+  const clampedDropOy = Math.round(Math.max(EDGE_PAD, Math.min(H - EDGE_PAD - tileDrawSize, dropCY - tileDrawSize * 0.5)));
+  const oy = Math.round(idealOy * 0.55 + clampedDropOy * 0.45);
+  return { action: "add", size: tileDrawSize, ox, oy };
+}
+
+async function drawSpriteSampleToCanvas(mode, item, spriteImg, meta, dropPos = null) {
   if (activeMode !== mode) {
     await switchMode(mode);
   }
@@ -4903,31 +5216,53 @@ async function drawSpriteSampleToCanvas(mode, item, spriteImg, meta) {
   );
   sampleTileScratchCtx.restore();
 
-  clearAll();
-  hasInk = true;
-  canvasHintEl.classList.add("is-hidden");
+  pushCanvasUndoState();
 
-  const size = 204;
-  const ox = Math.round((drawCanvas.width - size) / 2);
-  const oy = Math.round((drawCanvas.height - size) / 2);
-  drawCtx.save();
-  drawCtx.fillStyle = "#000000";
-  drawCtx.fillRect(0, 0, drawCanvas.width, drawCanvas.height);
-  drawCtx.imageSmoothingEnabled = true;
-  drawCtx.imageSmoothingQuality = "high";
-  drawCtx.drawImage(sampleTileScratchCanvas, 0, 0, tileSize, tileSize, ox, oy, size, size);
-  drawCtx.restore();
+  const plan =
+    dropPos && typeof dropPos.clientX === "number" && typeof dropPos.clientY === "number"
+      ? planSpecimenCanvasDrop(dropPos.clientX, dropPos.clientY, mode)
+      : {
+          action: "replace",
+          size: 204,
+          ox: Math.round((drawCanvas.width - 204) / 2),
+          oy: Math.round((drawCanvas.height - 204) / 2),
+        };
+
+  if (plan.action === "add") {
+    hasInk = true;
+    canvasHintEl.classList.add("is-hidden");
+    drawCtx.save();
+    drawCtx.globalCompositeOperation = "lighter";
+    drawCtx.imageSmoothingEnabled = true;
+    drawCtx.imageSmoothingQuality = "high";
+    drawCtx.drawImage(sampleTileScratchCanvas, 0, 0, tileSize, tileSize, plan.ox, plan.oy, plan.size, plan.size);
+    drawCtx.restore();
+  } else {
+    clearAll();
+    hasInk = true;
+    canvasHintEl.classList.add("is-hidden");
+    drawCtx.save();
+    drawCtx.fillStyle = "#000000";
+    drawCtx.fillRect(0, 0, drawCanvas.width, drawCanvas.height);
+    drawCtx.imageSmoothingEnabled = true;
+    drawCtx.imageSmoothingQuality = "high";
+    drawCtx.drawImage(sampleTileScratchCanvas, 0, 0, tileSize, tileSize, plan.ox, plan.oy, plan.size, plan.size);
+    drawCtx.restore();
+  }
 
   const c = MODE_CONFIGS[mode];
   const labelName = c.classNames[item.t] || String(item.t);
   if (sampleMetaEl) {
+    const verb = plan.action === "add" ? "Added" : "Real";
     sampleMetaEl.textContent =
       mode === "fashion"
-        ? `Real #${item.idx} · ${labelName}`
-        : `Real #${item.idx} · Digit ${labelName}`;
+        ? `${verb} #${item.idx} · ${labelName}`
+        : `${verb} #${item.idx} · Digit ${labelName}`;
   }
   lastPickedSampleKey = `${mode}:${item.idx}`;
-  activeItemIdx = 0;
+  if (plan.action !== "add") {
+    activeItemIdx = 0;
+  }
   await scheduleInference(true);
   if (lenisInstance && typeof lenisInstance.resize === "function") {
     requestAnimationFrame(() => lenisInstance.resize());
@@ -5284,17 +5619,12 @@ if (nnGraphWrap && nnFullscreenBtn && nnGraph) {
   };
 
   const enterNnFullscreen = async () => {
-    if (
-      !document.body.classList.contains("tour-active") &&
-      typeof nnGraphWrap.requestFullscreen === "function"
-    ) {
-      try {
-        await nnGraphWrap.requestFullscreen();
+    if (!document.body.classList.contains("tour-active")) {
+      const enteredNative = await requestNativeFullscreenSafe(nnGraphWrap);
+      if (enteredNative) {
         cssFallbackFullscreen = false;
         syncNnFullscreenState();
         return;
-      } catch {
-        // Fallback to CSS fixed full-viewport mode when native fullscreen is blocked
       }
     }
     cssFallbackFullscreen = true;
@@ -6946,6 +7276,33 @@ function computeActiveNeuronTrace() {
 
 window.addEventListener("keydown", (e) => {
   if (
+    (e.ctrlKey || e.metaKey) &&
+    !e.shiftKey &&
+    !e.altKey &&
+    e.key.toLowerCase() === "z"
+  ) {
+    const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "";
+    if (tag === "input" || tag === "textarea" || tag === "select" || (e.target && e.target.isContentEditable)) {
+      return;
+    }
+    if (
+      document.body.classList.contains("intro-active") ||
+      isSampleListModalOpen() ||
+      isUmapFullscreenFn() ||
+      document.fullscreenElement === nnGraphWrap ||
+      (nnGraphWrap && nnGraphWrap.classList.contains("is-fullscreen"))
+    ) {
+      return;
+    }
+    const serverModal = document.getElementById("server-modal");
+    if (serverModal && !serverModal.hidden) return;
+    if (undoCanvasEdit()) {
+      e.preventDefault();
+    }
+    return;
+  }
+
+  if (
     e.key === "Escape" &&
     currentNeuronSelection &&
     nnGraph &&
@@ -7230,36 +7587,15 @@ if (window.FeatureScopeAmbient) {
     pickupCanvas,
     classColors: CLASS_COLORS,
     getClassName,
-    onDropToCanvas: async (mode, item, img, meta) => {
-      await drawSpriteSampleToCanvas(mode, item, img, meta);
+    getCanvasDropAction: (clientX, clientY, mode) =>
+      planSpecimenCanvasDrop(clientX, clientY, mode).action,
+    onDropToCanvas: async (mode, item, img, meta, dropPos) => {
+      await drawSpriteSampleToCanvas(mode, item, img, meta, dropPos);
     },
   });
 
   if (ambientEngine) {
     ambientEngine.setMode(activeMode);
-    const motionBtn = document.getElementById("ambient-motion-btn");
-    const AMBIENT_KEY = "featurescope_ambient_paused";
-    const syncMotionBtn = () => {
-      if (!motionBtn || !ambientEngine) return;
-      const isPaused = ambientEngine.isPaused();
-      motionBtn.textContent = isPaused ? "Bg: Still" : "Bg: Live";
-      motionBtn.setAttribute("aria-pressed", String(!isPaused));
-    };
-    try {
-      if (localStorage.getItem(AMBIENT_KEY) === "1") {
-        ambientEngine.setPaused(true);
-      }
-    } catch (_) {}
-    syncMotionBtn();
-    motionBtn?.addEventListener("click", () => {
-      if (!ambientEngine) return;
-      const nextPaused = !ambientEngine.isPaused();
-      ambientEngine.setPaused(nextPaused);
-      try {
-        localStorage.setItem(AMBIENT_KEY, nextPaused ? "1" : "0");
-      } catch (_) {}
-      syncMotionBtn();
-    });
 
     // Lightweight prefetch so floating Digits + Fashion specimens appear immediately
     Promise.all([
@@ -7293,16 +7629,22 @@ let serverModalWasLenisStopped = false;
 function refreshServerModalReadout() {
   if (!serverModalEngineEl || !serverModalStatusEl) return;
   if (apiState.connected) {
-    const target = apiState.baseUrl || "same-origin (/api)";
-    serverModalEngineEl.textContent = "FastAPI Server · Native ONNX";
+    const target = apiState.baseUrl || (isRenderApiTarget("") ? DEFAULT_API_URL : "same-origin (/api)");
+    serverModalEngineEl.textContent = isRenderApiTarget(apiState.baseUrl)
+      ? "Render Server · Native ONNX (Default)"
+      : "FastAPI Server · Native ONNX";
     serverModalStatusEl.className = "server-modal__status mono is-ok";
     serverModalStatusEl.textContent = `Connected to ${target}`;
+  } else if (apiState.waking) {
+    serverModalEngineEl.textContent = "Waking Render Server…";
+    serverModalStatusEl.className = "server-modal__status mono";
+    serverModalStatusEl.textContent = `Waking ${apiState.baseUrl || DEFAULT_API_URL} — using Browser WASM until Render responds.`;
   } else {
     serverModalEngineEl.textContent = "Browser WASM";
     serverModalStatusEl.className = "server-modal__status mono";
     serverModalStatusEl.textContent = apiState.baseUrl
       ? `Server unreachable (${apiState.baseUrl}) — using Browser WASM fallback.`
-      : "Running locally in Browser WASM. Enter a FastAPI URL above to offload ONNX inference.";
+      : `Running locally in Browser WASM. Default server is ${DEFAULT_API_URL}.`;
   }
 }
 
@@ -7356,15 +7698,17 @@ serverModalCloseBtn?.addEventListener("click", closeServerModal);
 serverModalBackdropEl?.addEventListener("click", closeServerModal);
 
 serverConnectBtn?.addEventListener("click", async () => {
-  const url = normalizeApiBaseUrl(serverUrlInputEl ? serverUrlInputEl.value : "");
+  const url = normalizeApiBaseUrl(serverUrlInputEl ? serverUrlInputEl.value : "") || DEFAULT_API_URL;
+  apiState.optedOutWasm = false;
+  if (serverUrlInputEl) serverUrlInputEl.value = url;
   if (serverModalStatusEl) {
     serverModalStatusEl.className = "server-modal__status mono";
-    serverModalStatusEl.textContent = `Testing ${url || "same-origin /api/health"}…`;
+    serverModalStatusEl.textContent = `Connecting to ${url}…`;
   }
   const ok = await probeBackendApi(url);
   if (ok) {
     try {
-      if (url) localStorage.setItem(API_STORAGE_KEY, url);
+      if (url && url !== DEFAULT_API_URL) localStorage.setItem(API_STORAGE_KEY, url);
       else localStorage.removeItem(API_STORAGE_KEY);
     } catch (_) {
       // ignore
@@ -7378,20 +7722,17 @@ serverConnectBtn?.addEventListener("click", async () => {
     updateStatusIndicator();
     if (serverModalStatusEl) {
       serverModalStatusEl.className = "server-modal__status mono is-err";
-      serverModalStatusEl.textContent = `Could not reach ${url || "same-origin"}/api/health. Staying on Browser WASM.`;
+      serverModalStatusEl.textContent = `Could not reach ${url}/api/health. Staying on Browser WASM.`;
     }
   }
 });
 
 serverWasmBtn?.addEventListener("click", async () => {
+  apiState.optedOutWasm = true;
+  apiState.waking = false;
   apiState.baseUrl = "";
   apiState.connected = false;
   apiState.health = null;
-  try {
-    localStorage.setItem(API_STORAGE_KEY, "wasm");
-  } catch (_) {
-    // ignore
-  }
   if (serverUrlInputEl) serverUrlInputEl.value = "";
   await ensureWasmSessionsForMode(activeMode);
   updateStatusIndicator();

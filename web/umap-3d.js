@@ -269,7 +269,7 @@
         return;
       }
       float lum = texture2D(uSpriteTex, vAtlasUV).r;
-      vec3 bg = vec3(0.043, 0.043, 0.047);
+      vec3 bg = vec3(0.043, 0.056, 0.082);
       vec3 col = mix(bg, vec3(lum), 0.96);
       gl_FragColor = vec4(col, uAlpha);
     }
@@ -374,7 +374,7 @@
     let spriteTexReady = false;
     let spriteVertCount = 0;
     let spriteFocusedVertCount = 0;
-    let focusedClasses = null; // null = all 10, Set<number> = only show these classes
+    let focusedClasses = new Set([0, 1, 2]); // Always focused on Top 3 classes
     let focusedProbs = null; // optional float[10] probabilities for centroid badges
     let neighborTethers = [];
     let showTethers = true;
@@ -833,7 +833,7 @@
     function renderWebGL(view, mvp) {
       if (!gl) return;
       gl.viewport(0, 0, glCanvas.width, glCanvas.height);
-      gl.clearColor(0.0588, 0.0588, 0.0627, 1.0); // #0f0f10
+      gl.clearColor(0.0471, 0.0627, 0.0941, 1.0); // #0c1018
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -841,7 +841,7 @@
       // 1. Subtle wireframe bounding cube & axes
       gl.useProgram(lineProg);
       gl.uniformMatrix4fv(gl.getUniformLocation(lineProg, "uMvp"), false, mvp);
-      gl.uniform4f(gl.getUniformLocation(lineProg, "uColor"), 0.93, 0.93, 0.93, 0.085);
+      gl.uniform4f(gl.getUniformLocation(lineProg, "uColor"), 0.73, 0.83, 0.98, 0.10);
       gl.bindBuffer(gl.ARRAY_BUFFER, lineVbo);
       const linePosLoc = gl.getAttribLocation(lineProg, "aPos");
       gl.enableVertexAttribArray(linePosLoc);
@@ -949,7 +949,7 @@
       ctx.clearRect(0, 0, cssW, cssH);
 
       if (!hasWebGL) {
-        ctx.fillStyle = "#0f0f10";
+        ctx.fillStyle = "#0c1018";
         ctx.fillRect(0, 0, cssW, cssH);
         if (displayMode === "dots") {
           const projected = [];
@@ -1104,7 +1104,7 @@
           ctx.stroke();
         }
 
-        ctx.fillStyle = "rgba(15, 15, 16, 0.94)";
+        ctx.fillStyle = "rgba(12, 16, 24, 0.94)";
         ctx.strokeStyle = (classColors[c.cls] || "#a1a1a6") + "dd";
         ctx.lineWidth = 1.45;
         if (c.isPill) {
@@ -1120,20 +1120,24 @@
         ctx.fillText(c.label, bx, by + 0.5);
       }
 
-      // Live drawn 3D trajectory & active pin(s)
+      // Live drawn active pin ONLY (always relative to the selected image; never compares with other user-drawn items)
       if (!livePoints.length || !normParams) return;
-      const mapped = [];
-      for (let i = 0; i < livePoints.length; i++) {
-        const pt = livePoints[i];
-        if (typeof pt.x !== "number" || typeof pt.y !== "number" || typeof pt.z !== "number") continue;
-        const n = normalizeCoord(pt.x, pt.y, pt.z);
-        const p = projectPoint(n.x, n.y, n.z, mvp, cssW, cssH);
-        if (p) mapped.push({ ...pt, ...p, origIdx: i });
+      const activePt = livePoints[liveActiveIdx] || livePoints[0];
+      if (
+        !activePt ||
+        typeof activePt.x !== "number" ||
+        typeof activePt.y !== "number" ||
+        typeof activePt.z !== "number"
+      ) {
+        return;
       }
-      if (!mapped.length) return;
+      const nActive = normalizeCoord(activePt.x, activePt.y, activePt.z);
+      const pActive = projectPoint(nActive.x, nActive.y, nActive.z, mvp, cssW, cssH);
+      if (!pActive) return;
+      const activeOrigIdx = typeof activePt.origIdx === "number" ? activePt.origIdx : liveActiveIdx;
+      const activeMapped = { ...activePt, ...pActive, origIdx: activeOrigIdx };
 
       // True High-D Nearest Neighbor Tethers (only to visible/focused classes)
-      const activeMapped = mapped.find((m) => m.origIdx === liveActiveIdx) || mapped[0];
       if (showTethers && activeMapped && neighborTethers.length) {
         ctx.save();
         let rank = 0;
@@ -1158,7 +1162,7 @@
 
           ctx.beginPath();
           ctx.arc(np.sx, np.sy, rank === 1 ? 6.5 : 4.5, 0, Math.PI * 2);
-          ctx.fillStyle = "rgba(15, 15, 16, 0.85)";
+          ctx.fillStyle = "rgba(12, 16, 24, 0.88)";
           ctx.fill();
           ctx.strokeStyle = rank === 1 ? "#47a8ff" : col;
           ctx.lineWidth = 1.6;
@@ -1173,90 +1177,64 @@
         ctx.restore();
       }
 
-      if (mapped.length > 1) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.setLineDash([4, 4]);
-        ctx.strokeStyle = "rgba(237, 237, 237, 0.42)";
-        ctx.lineWidth = 1.25;
-        mapped.forEach((m, idx) => {
-          if (idx === 0) ctx.moveTo(m.sx, m.sy);
-          else ctx.lineTo(m.sx, m.sy);
-        });
-        ctx.stroke();
-        ctx.restore();
-      }
+      const m = activeMapped;
+      if (displayMode === "images" && m.thumbCanvas) {
+        const sz = clamp(68 / m.w, 22, 72);
+        const half = sz * 0.5;
+        const dx = m.sx - half;
+        const dy = m.sy - half;
 
-      const drawOrder = mapped
-        .slice()
-        .sort((a, b) => (a.origIdx === liveActiveIdx ? 1 : b.origIdx === liveActiveIdx ? -1 : b.ndcZ - a.ndcZ));
+        ctx.fillStyle = "rgba(71, 168, 255, 0.34)";
+        ctx.fillRect(dx - 3, dy - 3, sz + 6, sz + 6);
 
-      for (let k = 0; k < drawOrder.length; k++) {
-        const m = drawOrder[k];
-        const isAct = m.origIdx === liveActiveIdx;
+        ctx.fillStyle = "#0b1019";
+        ctx.fillRect(dx, dy, sz, sz);
+        ctx.drawImage(m.thumbCanvas, 0, 0, 28, 28, dx, dy, sz, sz);
 
-        if (displayMode === "images" && m.thumbCanvas) {
-          const sz = isAct ? clamp(68 / m.w, 22, 72) : clamp(52 / m.w, 16, 56);
-          const half = sz * 0.5;
-          const dx = m.sx - half;
-          const dy = m.sy - half;
+        ctx.strokeStyle = "#47a8ff";
+        ctx.lineWidth = 2.2;
+        ctx.strokeRect(dx - 0.5, dy - 0.5, sz + 1, sz + 1);
+        ctx.strokeStyle = "#edf3fc";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(dx - 2, dy - 2, sz + 4, sz + 4);
 
-          ctx.fillStyle = isAct ? "rgba(71, 168, 255, 0.34)" : "rgba(71, 168, 255, 0.2)";
-          ctx.fillRect(dx - 3, dy - 3, sz + 6, sz + 6);
-
-          ctx.fillStyle = "#0b0b0c";
-          ctx.fillRect(dx, dy, sz, sz);
-          ctx.drawImage(m.thumbCanvas, 0, 0, 28, 28, dx, dy, sz, sz);
-
-          ctx.strokeStyle = "#47a8ff";
-          ctx.lineWidth = isAct ? 2.2 : 1.5;
-          ctx.strokeRect(dx - 0.5, dy - 0.5, sz + 1, sz + 1);
-          if (isAct) {
-            ctx.strokeStyle = "#ededed";
-            ctx.lineWidth = 1;
-            ctx.strokeRect(dx - 2, dy - 2, sz + 4, sz + 4);
-          }
-
-          const tag = `#${m.origIdx + 1}:${m.label}`;
-          ctx.font = `${isAct ? "600" : "500"} ${isAct ? 10 : 9}px "IBM Plex Mono", monospace`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          const tw = Math.ceil(ctx.measureText(tag).width) + 8;
-          const th = isAct ? 14 : 13;
-          const ly = Math.max(th * 0.5 + 2, dy - th * 0.5 - 5);
-          ctx.fillStyle = "rgba(15, 15, 16, 0.9)";
-          ctx.fillRect(m.sx - tw * 0.5, ly - th * 0.5, tw, th);
-          ctx.strokeStyle = isAct ? "rgba(71, 168, 255, 0.85)" : "rgba(237, 237, 237, 0.45)";
-          ctx.lineWidth = 1;
-          ctx.strokeRect(m.sx - tw * 0.5 + 0.5, ly - th * 0.5 + 0.5, tw - 1, th - 1);
-          ctx.fillStyle = isAct ? "#ededed" : "#b8b8be";
-          ctx.fillText(tag, m.sx, ly + 0.5);
-          continue;
-        }
-
-        const r = isAct ? 11.5 : 6;
-
-        ctx.beginPath();
-        ctx.arc(m.sx, m.sy, r, 0, Math.PI * 2);
-        ctx.fillStyle = isAct ? "rgba(71, 168, 255, 0.28)" : "rgba(71, 168, 255, 0.16)";
-        ctx.fill();
-
-        ctx.beginPath();
-        ctx.arc(m.sx, m.sy, isAct ? 7.2 : 4.2, 0, Math.PI * 2);
-        ctx.strokeStyle = isAct ? "#ededed" : "rgba(237, 237, 237, 0.72)";
-        ctx.lineWidth = isAct ? 2 : 1.2;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(m.sx, m.sy, isAct ? 3.1 : 2, 0, Math.PI * 2);
-        ctx.fillStyle = "#47a8ff";
-        ctx.fill();
-
-        ctx.font = `${isAct ? "600" : "500"} ${isAct ? 10 : 9}px "IBM Plex Mono", monospace`;
-        ctx.fillStyle = isAct ? "#ededed" : "#a1a1a6";
+        const tag = `#${m.origIdx + 1}:${m.label}`;
+        ctx.font = '600 10px "IBM Plex Mono", monospace';
         ctx.textAlign = "center";
-        ctx.fillText(`#${m.origIdx + 1}:${m.label}`, m.sx, Math.max(12, m.sy - (isAct ? 15 : 10)));
+        ctx.textBaseline = "middle";
+        const tw = Math.ceil(ctx.measureText(tag).width) + 8;
+        const th = 14;
+        const ly = Math.max(th * 0.5 + 2, dy - th * 0.5 - 5);
+        ctx.fillStyle = "rgba(12, 16, 24, 0.92)";
+        ctx.fillRect(m.sx - tw * 0.5, ly - th * 0.5, tw, th);
+        ctx.strokeStyle = "rgba(71, 168, 255, 0.85)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(m.sx - tw * 0.5 + 0.5, ly - th * 0.5 + 0.5, tw - 1, th - 1);
+        ctx.fillStyle = "#edf3fc";
+        ctx.fillText(tag, m.sx, ly + 0.5);
+        return;
       }
+
+      ctx.beginPath();
+      ctx.arc(m.sx, m.sy, 11.5, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(71, 168, 255, 0.28)";
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(m.sx, m.sy, 7.2, 0, Math.PI * 2);
+      ctx.strokeStyle = "#edf3fc";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(m.sx, m.sy, 3.1, 0, Math.PI * 2);
+      ctx.fillStyle = "#47a8ff";
+      ctx.fill();
+
+      ctx.font = '600 10px "IBM Plex Mono", monospace';
+      ctx.fillStyle = "#edf3fc";
+      ctx.textAlign = "center";
+      ctx.fillText(`#${m.origIdx + 1}:${m.label}`, m.sx, Math.max(12, m.sy - 15));
     }
 
     function render() {

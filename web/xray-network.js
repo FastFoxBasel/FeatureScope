@@ -17,8 +17,8 @@
     [248, 113, 113], // 7: warm red
   ];
 
-  // Monochrome hidden-layer tone shared by Conv1/Conv2/Conv3 and FC1 emb in the X-Ray graph
-  const NEUTRAL_HIDDEN_COLOR = [161, 161, 166];
+  // Cool slate hidden-layer tone shared by Conv1/Conv2/Conv3 and FC1 emb in the X-Ray graph
+  const NEUTRAL_HIDDEN_COLOR = [156, 176, 204];
 
   function rgbCss(rgb, alpha = 1) {
     return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
@@ -75,9 +75,9 @@
     for (let i = 0; i < 784; i++) {
       const ink = Math.max(0, Math.min(1, img01[i]));
       if (ink < 0.05) {
-        out.data[i * 4] = 15;
-        out.data[i * 4 + 1] = 15;
-        out.data[i * 4 + 2] = 16;
+        out.data[i * 4] = 12;
+        out.data[i * 4 + 1] = 16;
+        out.data[i * 4 + 2] = 24;
         out.data[i * 4 + 3] = 255;
         continue;
       }
@@ -504,7 +504,7 @@
       const arch = this.arch || DEFAULT_DIGITS_ARCH;
       const specs = arch.layers;
 
-      ctx.fillStyle = "#0f0f10";
+      ctx.fillStyle = "#0c1018";
       ctx.fillRect(0, 0, W, H);
 
       const st = this.state;
@@ -739,7 +739,7 @@
       ctx.quadraticCurveTo(bx, by1, bx + bw, by1);
       ctx.stroke();
 
-      ctx.fillStyle = "rgba(237, 237, 237, 0.82)";
+      ctx.fillStyle = "rgba(222, 234, 252, 0.84)";
       ctx.font = `500 ${(expanded ? 12 : 11) * dpr}px "IBM Plex Mono", monospace`;
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
@@ -767,7 +767,7 @@
         const subY = expanded ? topPad * 0.66 : topPad * 0.62;
         specs.forEach((spec, i) => {
           ctx.font = `500 ${titleSize}px "IBM Plex Mono", monospace`;
-          ctx.fillStyle = i === 5 ? "rgba(237, 237, 237, 0.92)" : "rgba(237, 237, 237, 0.78)";
+          ctx.fillStyle = i === 5 ? "rgba(232, 242, 255, 0.94)" : "rgba(218, 231, 250, 0.80)";
           ctx.fillText(spec.title, xCols[i], titleY);
           ctx.font = `400 ${subSize}px "IBM Plex Mono", monospace`;
           ctx.fillStyle = "rgba(133, 133, 139, 0.85)";
@@ -992,7 +992,7 @@
                 ? rgbCss(node.color, 0.42 + 0.58 * lum)
                 : isWin
                   ? "#47a8ff"
-                  : "rgba(237, 237, 237, 0.45)";
+                  : "rgba(198, 218, 248, 0.48)";
           ctx.lineWidth =
             (isHov || isSel || isWin ? 1.8 : denseCol ? 0.65 : expanded && l >= 3 ? 0.85 : 1.0) * dpr;
           ctx.stroke();
